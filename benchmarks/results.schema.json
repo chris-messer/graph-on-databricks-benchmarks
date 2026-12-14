@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "graph-on-databricks-benchmarks/results.schema.json",
+  "title": "Graph-on-Databricks benchmark result row",
+  "description": "One JSON object per line in results/runs/*.jsonl: one row per (engine, dataset, query, run), plus one setup row per (engine, dataset).",
+  "type": "object",
+  "required": ["schema_version", "run_id", "spec_version", "engine", "engine_version", "dataset", "scale", "phase",
+               "query_id", "run_index", "run_kind", "status", "rows", "correct", "correctness_flag", "engine_ms",
+               "e2e_ms", "peak_rss_mb", "compute", "client", "timestamp"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "run_id": {"type": "string", "description": "Groups rows produced by one invocation of the runner."},
+    "spec_version": {"type": "string", "description": "benchmarks/spec.yaml spec_version the run used."},
+    "engine": {"type": "string", "description": "Adapter registry name, e.g. relate_databricks_app, gsql2rsql_warehouse."},
+    "engine_version": {"type": ["string", "null"]},
+    "dataset": {"type": "string", "description": "Dataset name from the spec (poc, s100k, s400k, s1m, s2m)."},
+    "scale": {
+      "type": "object",
+      "properties": {
+        "clusters": {"type": "integer"},
+        "nodes": {"type": ["integer", "null"]},
+        "edges": {"type": ["integer", "null"]}
+      }
+    },
+    "phase": {"enum": ["setup", "query"], "description": "setup: load/connect once per (engine, dataset); query: one query execution."},
+    "query_id": {"type": ["string", "null"], "description": "Spec query id; null on setup rows."},
+    "query_category": {"type": ["string", "null"]},
+    "run_index": {"type": ["integer", "null"], "description": "0 = first execution in the process (cold), 1.. = warm."},
+    "run_kind": {"enum": ["cold", "warm", null]},
+    "status": {"enum": ["ok", "unsupported", "translate_error", "error", "timeout", "oom", "skipped"]},
+    "error": {"type": ["string", "null"]},
+    "rows": {"type": ["integer", "null"], "description": "Number of result rows returned."},
+    "result_hash": {"type": ["string", "null"], "description": "Hash of the sorted key tuples (see graphbench/normalize.py)."},
+    "correct": {"type": ["boolean", "null"], "description": "Rows match the reference answer as a multiset; null if not checked."},
+    "correctness_flag": {"enum": ["correct", "silent_wrong_answer", "unverified", null],
+                         "description": "silent_wrong_answer: the engine reported success but the answer differs from the reference."},
+    "correctness_detail": {"type": ["object", "null"]},
+    "known_issue": {"type": ["string", "null"], "description": "Documented engine caveat for this query, from the adapter."},
+    "engine_ms": {"type": ["number", "null"], "description": "Time inside the engine. In-process engines: execute+fetch. Warehouse engines: warehouse total_time_ms from query history (excludes result fetch). Setup rows: load/open time."},
+    "e2e_ms": {"type": ["number", "null"], "description": "Client-measured time: translate + execute + fetch, from the client in `client`."},
+    "translate_ms": {"type": ["number", "null"], "description": "Cypher-to-SQL translation time (translators only)."},
+    "peak_rss_mb": {"type": ["number", "null"], "description": "Peak resident memory of the engine process so far (in-process engines only; for oom rows, the watchdog's last reading)."},
+    "rss_mb": {"type": ["number", "null"]},
+    "compute": {
+      "type": ["object", "null"],
+      "description": "Where the engine executed. location is laptop, databricks_app or sql_warehouse; plus generic size facts (app_compute_size, memory_limit_mb, warehouse_size, serverless). No IDs or hostnames.",
+      "properties": {"location": {"enum": ["laptop", "databricks_app", "sql_warehouse"]}}
+    },
+    "client": {
+      "type": ["object", "null"],
+      "description": "Where e2e_ms was measured (laptop or databricks_app).",
+      "properties": {"location": {"enum": ["laptop", "databricks_app"]}}
+    },
+    "metrics": {"type": ["object", "null"], "description": "Engine-specific extras: sql_chars, statements, server timings, setup download/load times."},
+    "timestamp": {"type": "string", "format": "date-time"}
+  }
+}

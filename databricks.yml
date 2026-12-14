@@ -1,0 +1,30 @@
+bundle:
+  name: graph-on-databricks-benchmarks
+
+include:
+  - resources/*.yml
+
+variables:
+  catalog:
+    description: Existing catalog that holds the scratch benchmark schema
+    default: messer_sandbox_catalog
+  schema:
+    description: Scratch schema created by this bundle (Delta tables + volume). Safe to drop.
+    default: graph_bench
+  volume:
+    description: Volume holding dataset files (.parquet, .rl, expected results) and app run results
+    default: bench
+  warehouse_id:
+    description: SQL warehouse used by the warehouse adapters. Resolved by name at deploy time; override with --var warehouse_id=...
+    lookup:
+      warehouse: Serverless Starter Warehouse
+  app_compute_size:
+    description: Databricks Apps compute size for the benchmark runner (MEDIUM, LARGE or XLARGE)
+    default: MEDIUM
+
+targets:
+  sandbox:
+    default: true
+    # Workspace host comes from the CLI profile: databricks bundle deploy -p <profile>
+    workspace:
+      root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}

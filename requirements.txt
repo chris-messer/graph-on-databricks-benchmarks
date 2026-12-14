@@ -1,0 +1,20 @@
+# Runtime for the benchmark harness, used by the Databricks App and by local runs.
+fastapi>=0.115
+uvicorn[standard]>=0.30
+requests>=2.31
+databricks-sdk>=0.40
+databricks-sql-connector>=4.9
+pyarrow>=20
+# the Apps base image ships NumPy 1.x; pyarrow>=20 needs NumPy 2
+numpy>=2
+pyyaml>=6
+psutil>=5.9
+relate-db==1.5.0
+networkx==3.3
+gsql2rsql==0.12.2
+# prograph declares Python >=3.12. On Python 3.11 (the Databricks Apps runtime) pip skips this line and the
+# app installs prograph at startup with --ignore-requires-python; its dependencies are listed below.
+prograph==1.5.0 ; python_version >= "3.12"
+antlr4-python3-runtime>=4.13
+structlog>=24
+rdflib>=7

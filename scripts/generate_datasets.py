@@ -1,0 +1,124 @@
+#!/usr/bin/env python
+"""Generate benchmark datasets and publish them to Databricks.
+
+For each dataset in benchmarks/spec.yaml:
+  1. generate the seeded graph and write typed Parquet to data/<dataset>/
+  2. build the Relate store data/<dataset>/graph.rl from that Parquet
+  3. --reference: compute reference answers (Relate, cross-checked with NetworkX) -> expected.json
+  4. --upload: copy the files to the UC volume  <volume>/datasets/<dataset>/
+  5. --delta: create Delta tables <catalog>.<schema>.nodes_<dataset> / edges_<dataset> from the Parquet
+
+    python scripts/generate_datasets.py --datasets poc,s100k --reference --upload --delta
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import time
+from collections import Counter
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+os.environ.setdefault("RELATE_TELEMETRY", "off")
+
+from graphbench import datasets, spec  # noqa: E402
+from graphbench.graph_schema import table_names  # noqa: E402
+
+
+def volume_path() -> str:
+    from graphbench import warehouse
+
+    catalog, schema = warehouse.catalog_schema()
+    return os.environ.get("GRAPHBENCH_VOLUME", f"/Volumes/{catalog}/{schema}/bench")
+
+
+def generate(ds: str, rebuild: bool) -> dict:
+    out = datasets.dataset_dir(ds)
+    if (out / "manifest.json").exists() and (out / "graph.rl").exists() and not rebuild:
+        print(f"[{ds}] already generated; use --rebuild to regenerate")
+        return datasets.read_manifest(out)
+    cfg = spec.dataset(ds)
+    seed = spec.load()["generator"]["seed"]
+    t0 = time.time()
+    nodes, edges = datasets.generate(cfg["clusters"], seed)
+    gen_s = round(time.time() - t0, 1)
+    datasets.write_parquet(nodes, edges, out)
+    print(f"[{ds}] generated {len(nodes):,} nodes / {len(edges):,} edges in {gen_s}s")
+    manifest = {"dataset": ds, "clusters": cfg["clusters"], "seed": seed, "nodes": len(nodes), "edges": len(edges),
+                "nodes_by_label": dict(Counter(n["label"] for n in nodes)),
+                "edges_by_type": dict(Counter(e["type"] for e in edges)), "generate_s": gen_s,
+                "parquet_mb": {f: round((out / f).stat().st_size / 1e6, 2) for f in ("nodes.parquet", "edges.parquet")}}
+    del nodes, edges
+    from graphbench.rl_build import build_rl
+
+    rows_n, rows_e = datasets.read_rows(out)
+    stats = build_rl(rows_n, rows_e, str(out / "graph.rl"))
+    print(f"[{ds}] built graph.rl: {stats}")
+    manifest["rl_build"] = stats
+    manifest["generated_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    (out / "manifest.json").write_text(json.dumps(manifest, indent=2))
+    return manifest
+
+
+def upload(ds: str) -> None:
+    from graphbench.warehouse import workspace_client
+
+    w = workspace_client()
+    base = f"{volume_path()}/datasets/{ds}"
+    for f in datasets.FILES:
+        p = datasets.dataset_dir(ds) / f
+        if not p.exists():
+            print(f"[{ds}] skip upload of missing {f}")
+            continue
+        t0 = time.time()
+        with open(p, "rb") as fh:
+            w.files.upload(f"{base}/{f}", fh, overwrite=True)
+        print(f"[{ds}] uploaded {f} ({p.stat().st_size / 1e6:.1f} MB) in {time.time() - t0:.1f}s")
+
+
+def create_delta(ds: str) -> None:
+    from graphbench import warehouse
+
+    catalog, schema = warehouse.catalog_schema()
+    nodes_t, edges_t = table_names(catalog, schema, ds)
+    base = f"{volume_path()}/datasets/{ds}"
+    conn = warehouse.connect()
+    try:
+        for table, f in ((nodes_t, "nodes.parquet"), (edges_t, "edges.parquet")):
+            t0 = time.time()
+            warehouse.execute(f"CREATE OR REPLACE TABLE {table} AS "
+                              f"SELECT * FROM read_files('{base}/{f}', format => 'parquet')", conn)
+            n = warehouse.execute(f"SELECT count(*) FROM {table}", conn)[0][0]
+            print(f"[{ds}] created {table} ({n:,} rows) in {time.time() - t0:.1f}s")
+    finally:
+        conn.close()
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--datasets", required=True)
+    ap.add_argument("--rebuild", action="store_true")
+    ap.add_argument("--reference", action="store_true")
+    ap.add_argument("--upload", action="store_true")
+    ap.add_argument("--delta", action="store_true")
+    ap.add_argument("--timeout-s", type=float, default=600.0)
+    a = ap.parse_args()
+    for ds in a.datasets.split(","):
+        generate(ds, a.rebuild)
+        if a.reference:
+            from graphbench import reference
+
+            os.environ["GRAPHBENCH_TIMEOUT_S"] = str(a.timeout_s)
+            reference.build(ds, a.timeout_s)
+            print(f"[{ds}] wrote expected.json")
+        if a.upload:
+            upload(ds)
+        if a.delta:
+            create_delta(ds)
+
+
+if __name__ == "__main__":
+    main()

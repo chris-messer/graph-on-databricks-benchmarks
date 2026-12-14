@@ -1,0 +1,4 @@
+-r requirements.txt
+# local-only: charts and result-schema validation
+matplotlib>=3.8
+jsonschema>=4

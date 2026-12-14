@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+.env.*
+.databricks/
+.DS_Store
+.idea/
+.vscode/
+# generated datasets (parquet + .rl), rebuilt by scripts/generate_datasets.py
+data/
+*.rl
+*.whl
+# raw, unscrubbed result files; only scrubbed copies under results/ are committed
+results/_raw/
