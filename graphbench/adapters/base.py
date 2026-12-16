@@ -60,6 +60,15 @@ class Adapter:
     def teardown(self) -> None:
         pass
 
+    #: True if reload() is implemented; the runner then records a phase=reload row after the queries
+    supports_reload: bool = False
+
+    def reload(self) -> dict:
+        """Load the graph again in the same process from local files (no download) while the old copy is
+        still open, then swap and release the old one, as an app does on reload. Briefly holds two copies.
+        Returns metrics including load_ms."""
+        raise NotImplementedError
+
     @staticmethod
     def now_ms(t0: float) -> float:
         return round((time.perf_counter() - t0) * 1000, 3)

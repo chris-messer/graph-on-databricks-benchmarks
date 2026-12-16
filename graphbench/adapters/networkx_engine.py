@@ -143,12 +143,25 @@ class NetworkXLocal(Adapter):
     def compute(self) -> dict:
         return compute.local_descriptor()
 
+    supports_reload = True
+
     def setup(self, dataset: str) -> dict:
+        dl = datasets.ensure_local(dataset, ("nodes.parquet", "edges.parquet"))
+        self.dataset = dataset
+        return {"download_ms": round(sum(dl.values()), 1), **self._load()}
+
+    def reload(self) -> dict:
+        """Build a second graph while the first is still referenced, then swap, as an app does on reload."""
+        old = self.G
+        m = self._load()
+        del old
+        return {**m, "mode": "swap"}
+
+    def _load(self) -> dict:
         import networkx as nx
 
-        dl = datasets.ensure_local(dataset, ("nodes.parquet", "edges.parquet"))
         t0 = time.perf_counter()
-        nodes, edges = datasets.read_rows(datasets.dataset_dir(dataset))
+        nodes, edges = datasets.read_rows(datasets.dataset_dir(self.dataset))
         read_ms = self.now_ms(t0)
         G = nx.MultiDiGraph()
         by_label = defaultdict(list)
@@ -158,7 +171,7 @@ class NetworkXLocal(Adapter):
         G.add_edges_from((e["src"], e["dst"], {"type": e["type"], **e["props"]}) for e in edges)
         del nodes, edges
         self.G, self.by_label = G, dict(by_label)
-        return {"download_ms": round(sum(dl.values()), 1), "read_ms": read_ms, "load_ms": self.now_ms(t0),
+        return {"read_ms": read_ms, "load_ms": self.now_ms(t0),
                 "nodes": G.number_of_nodes(), "edges": G.number_of_edges()}
 
     def run(self, query: dict) -> RunResult:

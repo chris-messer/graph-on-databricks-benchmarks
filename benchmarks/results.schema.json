@@ -8,7 +8,7 @@
                "query_id", "run_index", "run_kind", "status", "rows", "correct", "correctness_flag", "engine_ms",
                "e2e_ms", "peak_rss_mb", "compute", "client", "timestamp"],
   "properties": {
-    "schema_version": {"const": "1.0"},
+    "schema_version": {"enum": ["1.0", "1.1"], "description": "1.1 adds phase=reload."},
     "run_id": {"type": "string", "description": "Groups rows produced by one invocation of the runner."},
     "spec_version": {"type": "string", "description": "benchmarks/spec.yaml spec_version the run used."},
     "engine": {"type": "string", "description": "Adapter registry name, e.g. relate_databricks_app, gsql2rsql_warehouse."},
@@ -19,10 +19,12 @@
       "properties": {
         "clusters": {"type": "integer"},
         "nodes": {"type": ["integer", "null"]},
-        "edges": {"type": ["integer", "null"]}
+        "edges": {"type": ["integer", "null"]},
+        "build": {"type": ["string", "null"], "description": "How the dataset files were built: laptop (scripts/generate_datasets.py, the previous method) or databricks_jobs (jobs/generate_delta.py + jobs/build_rl.py); null on not-run rows."},
+        "approx": {"type": "boolean", "description": "true when nodes and edges are the generator's estimate (not-run rows for sizes that were never loaded)."}
       }
     },
-    "phase": {"enum": ["setup", "query"], "description": "setup: load/connect once per (engine, dataset); query: one query execution."},
+    "phase": {"enum": ["setup", "query", "reload"], "description": "setup: load/connect once per (engine, dataset); query: one query execution; reload: in-process engines drop the graph after the queries and load it again from local files (engine_ms = load time)."},
     "query_id": {"type": ["string", "null"], "description": "Spec query id; null on setup rows."},
     "query_category": {"type": ["string", "null"]},
     "run_index": {"type": ["integer", "null"], "description": "0 = first execution in the process (cold), 1.. = warm."},
@@ -32,8 +34,9 @@
     "rows": {"type": ["integer", "null"], "description": "Number of result rows returned."},
     "result_hash": {"type": ["string", "null"], "description": "Hash of the sorted key tuples (see graphbench/normalize.py)."},
     "correct": {"type": ["boolean", "null"], "description": "Rows match the reference answer as a multiset; null if not checked."},
-    "correctness_flag": {"enum": ["correct", "silent_wrong_answer", "unverified", null],
-                         "description": "silent_wrong_answer: the engine reported success but the answer differs from the reference."},
+    "correctness_flag": {"enum": ["correct", "silent_wrong_answer", "unverified", "agrees_with_prograph",
+                                  "disagrees_with_prograph", null],
+                         "description": "silent_wrong_answer: the engine reported success but the answer differs from the reference. agrees_with_prograph / disagrees_with_prograph: no reference answer at this size, so the result was checked against prograph's warehouse result instead (expected_prograph.json)."},
     "correctness_detail": {"type": ["object", "null"]},
     "known_issue": {"type": ["string", "null"], "description": "Documented engine caveat for this query, from the adapter."},
     "engine_ms": {"type": ["number", "null"], "description": "Time inside the engine. In-process engines: execute+fetch. Warehouse engines: warehouse total_time_ms from query history (excludes result fetch). Setup rows: load/open time."},
@@ -48,9 +51,15 @@
     },
     "client": {
       "type": ["object", "null"],
-      "description": "Where e2e_ms was measured (laptop or databricks_app).",
-      "properties": {"location": {"enum": ["laptop", "databricks_app"]}}
+      "description": "Where e2e_ms was measured: laptop, databricks_app, or databricks_job (a serverless job task acting as the warehouse client).",
+      "properties": {"location": {"enum": ["laptop", "databricks_app", "databricks_job"]}}
     },
+    "track": {"enum": ["query", "analysis"], "description": "query: the Cypher query spec (benchmarks/spec.yaml); analysis: graph algorithms (benchmarks/analysis_spec.yaml)."},
+    "correctness_basis": {"enum": ["expected_answers", "prograph_cross_check", "networkx_reference", "spark_sql_crosscheck", "unverified", null],
+                          "description": "What the answer was checked against: expected_answers (reference answers, query track), prograph_cross_check (prograph's warehouse result where no reference exists), networkx_reference (an independent NetworkX run, analysis track), spark_sql_crosscheck (an independent Spark SQL computation, analysis track), unverified."},
+    "reported_status": {"enum": ["ok", "unsupported", "translate_error", "error", "timeout", "oom", "skipped", "not_run_oom", "harness_limited"],
+                        "description": "Status used in tables and charts. Equals status except: stall-guard timeouts at >= 95% of the memory limit are reported as oom (inferred); harness_limited marks cells that failed because of a harness setting and were not rerun (not conclusive); not_run_oom marks sizes not attempted because a smaller size ran out of memory or the size was projected not to fit."},
+    "reported_reason": {"type": ["string", "null"], "description": "Why reported_status differs from status, or why a row was not run."},
     "metrics": {"type": ["object", "null"], "description": "Engine-specific extras: sql_chars, statements, server timings, setup download/load times."},
     "timestamp": {"type": "string", "format": "date-time"}
   }

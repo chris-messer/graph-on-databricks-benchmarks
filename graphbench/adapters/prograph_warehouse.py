@@ -32,10 +32,15 @@ def ensure_prograph():
 
         return prograph
     except ImportError:
-        if not compute.is_databricks_app():
+        # serverless jobs pin pyarrow below prograph's declared >=20, so jobs install it the same way as the app
+        if not (compute.is_databricks_app() or compute.is_databricks_job()):
             raise
     subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "--target", PKG_DIR, "--no-deps",
                     "--ignore-requires-python", PROGRAPH_REQUIREMENT], check=True)
+    import importlib
+
+    sys.path_importer_cache.pop(PKG_DIR, None)  # cached as missing if the folder did not exist yet
+    importlib.invalidate_caches()
     import prograph
 
     return prograph

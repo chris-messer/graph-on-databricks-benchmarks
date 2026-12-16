@@ -35,11 +35,14 @@ def default_run_id() -> str:
 
 
 def load_expected(dataset: str) -> dict:
-    try:
-        datasets.ensure_local(dataset, ("expected.json",))
-        return json.loads((datasets.dataset_dir(dataset) / "expected.json").read_text()).get("queries", {})
-    except Exception:
-        return {}
+    """Reference answers; where a size has none, prograph's warehouse results (entries carry "oracle")."""
+    for name in ("expected.json", "expected_prograph.json"):
+        try:
+            datasets.ensure_local(dataset, (name,))
+            return json.loads((datasets.dataset_dir(dataset) / name).read_text()).get("queries", {})
+        except Exception:
+            continue
+    return {}
 
 
 def load_scale(dataset: str) -> dict:
@@ -48,7 +51,8 @@ def load_scale(dataset: str) -> dict:
     except Exception:
         pass
     m = datasets.read_manifest(datasets.dataset_dir(dataset))
-    return {"clusters": spec.dataset(dataset)["clusters"], "nodes": m.get("nodes"), "edges": m.get("edges")}
+    return {"clusters": spec.dataset(dataset)["clusters"], "nodes": m.get("nodes"), "edges": m.get("edges"),
+            "build": m.get("build_method", "laptop")}
 
 
 class _Timeout(Exception):
@@ -105,6 +109,12 @@ def run_pair(engine: str, dataset: str, query_ids: list[str], runs: int, out: Pa
             setup_error = f"{type(e).__name__}: {e}"
             traceback.print_exc()
         setup_ms = round((time.perf_counter() - t0) * 1000, 1)
+        if adapter.in_process:
+            import shutil
+
+            du = shutil.disk_usage(datasets.data_dir())
+            setup_metrics = {**setup_metrics, "disk_free_mb": round(du.free / 2**20),
+                             "disk_total_mb": round(du.total / 2**20)}
     else:
         setup_ms = None
     status = "ok" if setup_error is None else _classify(Exception(setup_error))
@@ -153,9 +163,14 @@ def run_pair(engine: str, dataset: str, query_ids: list[str], runs: int, out: Pa
             w1 = time.time()
             sigs = normalize.signatures(res.rows, q["key"])
             correct, detail = normalize.compare(sigs, expected.get(q["id"]))
+            flag = _flag("ok", correct)
+            oracle = (expected.get(q["id"]) or {}).get("oracle")
+            if oracle and correct is not None:
+                flag = "agrees_with_prograph" if correct else "disagrees_with_prograph"
+                detail = {**detail, "checked_against": oracle}
             row = query_row(q, run_index=i, run_kind=kind, status="ok", rows=len(sigs),
                             result_hash=normalize.result_hash(sigs), correct=correct,
-                            correctness_flag=_flag("ok", correct), correctness_detail=detail,
+                            correctness_flag=flag, correctness_detail=detail,
                             engine_ms=res.engine_ms, e2e_ms=round(res.e2e_ms, 3), translate_ms=res.translate_ms,
                             metrics=res.extra or None,
                             peak_rss_mb=compute.peak_rss_mb() if adapter.in_process else None,
@@ -169,6 +184,19 @@ def run_pair(engine: str, dataset: str, query_ids: list[str], runs: int, out: Pa
             deferred.extend(q_rows)
         else:
             results.append(out, q_rows)
+    if adapter.supports_reload:
+        print(f"[{engine} {dataset} reload] start", flush=True)
+        t0, err, m = time.perf_counter(), None, {}
+        try:
+            m = adapter.reload()
+        except Exception as e:  # noqa: BLE001
+            err = f"{type(e).__name__}: {e}"[:2000]
+        status = "ok" if err is None else _classify(Exception(err))
+        results.append(out, [results.base_row(
+            **ctx, phase="reload", status=status, error=err, e2e_ms=round((time.perf_counter() - t0) * 1000, 1),
+            engine_ms=m.get("load_ms"), metrics=m or None, peak_rss_mb=compute.peak_rss_mb(),
+            rss_mb=compute.current_rss_mb())])
+        print(f"[{engine} {dataset} reload] {status} load_ms={m.get('load_ms')}", flush=True)
     adapter.teardown()
 
     if deferred:
@@ -216,18 +244,21 @@ def run_isolated(engine: str, dataset: str, query_ids: list[str], runs: int, out
     import psutil
 
     cmd = [sys.executable, "-m", "graphbench.run", "--child", "--engines", engine, "--datasets", dataset,
-           "--queries", ",".join(query_ids), "--runs", str(runs), "--out", str(out), "--run-id", run_id,
+           "--queries", ",".join(query_ids) or "-", "--runs", str(runs), "--out", str(out), "--run-id", run_id,
            "--timeout-s", str(timeout_s)]
     env = dict(os.environ, RELATE_TELEMETRY="off", GRAPHBENCH_TIMEOUT_S=str(timeout_s), PYTHONUNBUFFERED="1")
     t0 = time.time()
     proc = subprocess.Popen(cmd, cwd=str(REPO_ROOT), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             text=True)
     ps = psutil.Process(proc.pid)
-    peak, killed = 0.0, None
+    peak, killed, stalled = 0.0, None, False
     tail: list[str] = []
+    last_out = [time.time()]
+    stall_s = max(600.0, timeout_s + 60)  # a reload or open that thrashes near the memory limit can hang for good
 
     def pump():
         for line in proc.stdout:
+            last_out[0] = time.time()
             tail.append(line.rstrip())
             del tail[:-40]
             log(line.rstrip())
@@ -241,6 +272,10 @@ def run_isolated(engine: str, dataset: str, query_ids: list[str], runs: int, out
             killed = f"killed by watchdog at {rss:.0f} MB RSS (limit {mem_limit_mb:.0f} MB)"
             proc.kill()
             break
+        if time.time() - last_out[0] > stall_s:
+            killed, stalled = f"killed after {stall_s:.0f} s without progress at {rss:.0f} MB RSS", True
+            proc.kill()
+            break
         time.sleep(0.25)
     proc.wait()
     th.join(timeout=5)
@@ -248,7 +283,9 @@ def run_isolated(engine: str, dataset: str, query_ids: list[str], runs: int, out
 
     done = {(r.get("phase"), r.get("query_id")) for r in _rows_for(out, run_id, engine, dataset)}
     missing_status = None
-    if killed or rc in (-9, 137):
+    if stalled:
+        missing_status, why = "timeout", killed
+    elif killed or rc in (-9, 137):
         missing_status, why = "oom", killed or f"child process killed (exit {rc}), likely out of memory"
     elif rc != 0:
         missing_status, why = "error", f"child process exited {rc}: " + " | ".join(tail[-5:])
@@ -256,9 +293,10 @@ def run_isolated(engine: str, dataset: str, query_ids: list[str], runs: int, out
         s = spec.load()
         try:
             a = adapters.get(engine)
-            ctx = dict(engine_version=a.version(), compute=a.compute(), known=a.known_issues)
+            ctx = dict(engine_version=a.version(), compute=a.compute(), known=a.known_issues,
+                       reload=a.supports_reload)
         except Exception:
-            ctx = dict(engine_version=None, compute=None, known={})
+            ctx = dict(engine_version=None, compute=None, known={}, reload=False)
         common = dict(run_id=run_id, spec_version=s["spec_version"], engine=engine, dataset=dataset,
                       scale=load_scale(dataset), engine_version=ctx["engine_version"], compute=ctx["compute"],
                       client=compute.local_descriptor(), status=missing_status, error=why,
@@ -271,6 +309,8 @@ def run_isolated(engine: str, dataset: str, query_ids: list[str], runs: int, out
                 q = spec.query(qid)
                 rows.append(results.base_row(**common, query_id=qid, query_category=q.get("category"),
                                              known_issue=ctx["known"].get(qid)))
+        if ctx["reload"] and ("reload", None) not in done:
+            rows.append(results.base_row(**common, phase="reload"))
         results.append(out, rows)
     return {"engine": engine, "dataset": dataset, "exit_code": rc, "status": missing_status or "ok",
             "peak_tree_rss_mb": round(peak, 1), "seconds": round(time.time() - t0, 1), "killed": killed}
@@ -287,7 +327,7 @@ def main(argv=None) -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--engines", required=True, help="comma-separated registry names: " + ", ".join(adapters.REGISTRY))
     ap.add_argument("--datasets", required=True, help="comma-separated: " + ", ".join(spec.load()["datasets"]))
-    ap.add_argument("--queries", default="", help="comma-separated query ids (default: all)")
+    ap.add_argument("--queries", default="", help="comma-separated query ids (default: all; '-' = none, setup and reload only)")
     ap.add_argument("--runs", type=int, default=4, help="runs per query: 1 cold + (runs-1) warm")
     ap.add_argument("--timeout-s", type=float, default=300.0)
     ap.add_argument("--mem-limit-mb", type=float, default=None)
@@ -301,7 +341,7 @@ def main(argv=None) -> None:
     out = Path(a.out) if a.out else RAW_DIR / f"{run_id}.jsonl"
     engines = [e for e in a.engines.split(",") if e]
     dsets = [d for d in a.datasets.split(",") if d]
-    qids = [q for q in a.queries.split(",") if q] or spec.query_ids()
+    qids = [] if a.queries == "-" else ([q for q in a.queries.split(",") if q] or spec.query_ids())
     os.environ["GRAPHBENCH_TIMEOUT_S"] = str(a.timeout_s)
     for e in engines:
         if e not in adapters.REGISTRY:

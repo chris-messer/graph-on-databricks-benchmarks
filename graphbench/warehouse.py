@@ -12,7 +12,7 @@ import logging
 import os
 import time
 
-from .compute import is_databricks_app
+from .compute import is_databricks_app, is_databricks_job
 
 logging.getLogger("databricks.sql").setLevel(logging.ERROR)
 
@@ -26,7 +26,7 @@ DEFAULT_WAREHOUSE_NAME = "Serverless Starter Warehouse"
 def workspace_client():
     from databricks.sdk import WorkspaceClient
 
-    if is_databricks_app():
+    if is_databricks_app() or is_databricks_job():
         return WorkspaceClient()
     return WorkspaceClient(profile=os.environ.get("DATABRICKS_CONFIG_PROFILE", "messer-sandbox"))
 
@@ -130,7 +130,8 @@ def server_times(windows: list[tuple[float, float]], expected_min: int | None = 
         # excluded, and the adapters disable the result cache, so cache hits are never theirs.
         finished = [q for q in found if q.metrics is not None and q.metrics.total_time_ms is not None
                     and getattr(q.status, "value", str(q.status)) in ("FINISHED", "FAILED", "CANCELED")
-                    and "SQL Connector for Python" in (q.client_application or "")
+                    and "SQL Connector for Python" in (getattr(q, "client_application", None)
+                                                       or "SQL Connector for Python")
                     and not q.metrics.result_from_cache]
         if len(finished) >= expected_min or time.time() > deadline:
             break

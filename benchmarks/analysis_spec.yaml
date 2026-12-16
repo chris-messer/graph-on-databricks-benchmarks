@@ -1,0 +1,251 @@
+# Graph-on-Databricks benchmark spec — Analysis Track.
+# Bump spec_version when an algorithm definition, parameter, or correctness rule changes meaning;
+# result rows record the spec_version they were produced with.
+spec_version: "1.0"
+track: "analysis"
+
+scope:
+  description: >-
+    Whole-graph analytics over the seeded supply-chain datasets defined in benchmarks/spec.yaml.
+    Unlike the Cypher query track (point lookups, bounded/unbounded traversals, pattern aggregations),
+    every algorithm here touches the full graph topology (or multi-source frontiers across clusters).
+  excluded_query_engines:
+    relate: >-
+      Excluded: relate-db 1.5.0 is an embedded Cypher query engine with no graph algorithm library
+      (no APOC or GDS equivalents).
+    gsql2rsql: >-
+      Excluded: gsql2rsql is an openCypher-to-SQL query translator targeting SQL warehouses, not an
+      iterative graph analytics framework.
+    prograph: >-
+      Excluded: prograph is a multi-backend Cypher/SPARQL query translator targeting SQL warehouses,
+      not an iterative graph analytics framework.
+  participating_families:
+    in_process_python:
+      engines: [networkx_analysis_local, networkx_analysis_databricks_app]
+      notes: >-
+        Loads topology (nodes.parquet, edges.parquet) into RAM inside a Databricks App container
+        (or laptop) and executes NetworkX 3.3 algorithms single-process. Fast at small/medium scale
+        with zero cluster startup, but bounded by container RAM (~7.0 GB peak RSS per 1M nodes
+        including Louvain coarsening structures).
+  correctness_crosscheck:
+    spark_sql:
+      notes: >-
+        Not a benchmarked engine. jobs/analysis_sparksql_reference.py computes triangle_count and wcc in
+        plain Spark SQL on the typed Delta tables (spark_nodes_<ds>, spark_edges_<ds>) as an independent
+        check where no NetworkX reference exists.
+
+# Dataset ladder mirrors benchmarks/spec.yaml. NetworkX memory ceilings by Databricks App compute
+# size (measured cgroup limits: MEDIUM 8 GB, LARGE 12 GB, XLARGE 48 GB) determine which sizes are
+# attempted vs recorded as "not run: out of memory".
+datasets:
+  poc:
+    clusters: 1
+    approx_nodes: 814
+    approx_edges: 3226
+    networkx_app_sizes: [MEDIUM, LARGE, XLARGE]
+  s100k:
+    clusters: 123
+    approx_nodes: 100506
+    approx_edges: 415481
+    networkx_app_sizes: [MEDIUM, LARGE, XLARGE]
+  s400k:
+    clusters: 491
+    approx_nodes: 401156
+    approx_edges: 1657886
+    networkx_app_sizes: [MEDIUM, LARGE, XLARGE]
+  s1m:
+    clusters: 1229
+    approx_nodes: 1004173
+    approx_edges: 4149619
+    networkx_app_sizes: [MEDIUM, LARGE, XLARGE]
+  s1500k:
+    clusters: 1844
+    approx_nodes: 1506656
+    approx_edges: 6226000
+    networkx_app_sizes: [LARGE, XLARGE]
+    networkx_not_run_by_size:
+      MEDIUM: "not run: out of memory (projected ~10.5 GB peak RSS exceeds MEDIUM 8 GB limit)"
+  s2m:
+    clusters: 2458
+    approx_nodes: 2008348
+    approx_edges: 8297535
+    networkx_app_sizes: [XLARGE]
+    networkx_not_run_by_size:
+      MEDIUM: "not run: out of memory (exceeds MEDIUM 8 GB limit; confirmed OOM on query track)"
+      LARGE: "not run: out of memory (projected ~14-15 GB peak RSS with Louvain exceeds safe LARGE 16 GB headroom)"
+  s3m:
+    clusters: 3687
+    approx_nodes: 3012392
+    approx_edges: 12446000
+    networkx_app_sizes: [XLARGE]
+    networkx_not_run_by_size:
+      MEDIUM: "not run: out of memory"
+      LARGE: "not run: out of memory"
+  s4m:
+    clusters: 4916
+    approx_nodes: 4016409
+    approx_edges: 16595000
+    networkx_app_sizes: [XLARGE]
+    networkx_not_run_by_size:
+      MEDIUM: "not run: out of memory"
+      LARGE: "not run: out of memory"
+  s5m:
+    clusters: 6145
+    approx_nodes: 5020524
+    approx_edges: 20744000
+    networkx_app_sizes: [XLARGE]
+    networkx_not_run_by_size:
+      MEDIUM: "not run: out of memory"
+      LARGE: "not run: out of memory"
+  s7m:
+    clusters: 8603
+    approx_nodes: 7028790
+    approx_edges: 29042000
+    networkx_app_sizes: []
+    networkx_not_run: "not run: out of memory (projected ~49 GB peak RSS exceeds XLARGE 48 GB limit)"
+  s10m:
+    clusters: 12290
+    approx_nodes: 10041240
+    approx_edges: 41488000
+    networkx_app_sizes: []
+    networkx_not_run: "not run: out of memory (projected ~70 GB peak RSS exceeds XLARGE 48 GB limit)"
+  s15m:
+    clusters: 18435
+    approx_nodes: 15061762
+    approx_edges: 62232000
+    networkx_app_sizes: []
+    networkx_not_run: "not run: out of memory (projected ~105 GB peak RSS exceeds XLARGE 48 GB limit)"
+
+reference_strategy:
+  primary_oracle: networkx_analysis_local
+  app_oracle: networkx_analysis_databricks_app
+  expected_file: analysis_expected.json
+  large_scale_fallback: >-
+    Where NetworkX fits (up to s5m on XLARGE), compare against stored NetworkX reference summaries.
+    Above NetworkX's memory ceiling (s7m, s10m, s15m) or when analysis_expected.json is absent:
+    cross-check deterministic structural/path outputs via exact Spark SQL queries where cheap
+    (3-way normalized-edge join for triangle_count and zero-triangle clustering_coefficient;
+    Bellman shortest-path optimality certificate for bfs_shortest_paths; cut-edge and isolated-node
+    SQL invariants for wcc), and mark heuristic/iterative outputs without an independent oracle
+    (pagerank scores, louvain modularity) as correctness_flag="unverified".
+
+timeouts:
+  default_algorithm_timeout_s: 600
+  large_scale_node_threshold: 5000000
+  job_timeout_s: 64800
+
+algorithms:
+  - id: pagerank
+    title: Directed unweighted PageRank (damping=0.85)
+    category: centrality
+    graph_orientation: directed
+    parameters:
+      damping: 0.85
+      reset_probability: 0.15
+      max_iter: 30
+      tol: 1.0e-7
+      nx_max_iter: 100
+      nx_tol: 1.0e-8
+      top_k: 20
+    normalization: >-
+      Compare L1-normalized rank vectors (score / sum(scores)). Under uniform teleportation, the
+      GraphX/Spark leaking-dangling-mass fixed point and NetworkX's uniform-dangling-redistribution
+      fixed point are exact scalar multiples of one another.
+    summary_fields: [raw_rank_sum, normalized_rank_sum, max_rank, min_rank, top_k]
+    correctness:
+      mode: tolerance
+      top_k_max_abs_diff: 1.0e-3
+      top_k_min_overlap: 0.85
+      spearman_min: 0.95
+    timeout_s: 600
+    large_scale_timeout_s: 1200
+
+  - id: wcc
+    title: Weakly connected components
+    category: connectivity
+    graph_orientation: undirected
+    parameters:
+      max_iter: 100
+      top_k_sizes: 10
+    summary_fields:
+      - component_count
+      - largest_component_size
+      - smallest_component_size
+      - largest_component_fraction
+      - isolated_vertices
+      - top_component_sizes
+      - size_histogram
+    correctness:
+      mode: exact
+      exact_fields: [component_count, size_histogram]
+      spark_sql_invariants: [vertex_sum_matches_n, zero_cut_edges, exact_isolated_count]
+    timeout_s: 600
+    large_scale_timeout_s: 900
+
+  - id: louvain
+    title: Louvain modularity community detection (resolution=1.0)
+    category: community
+    graph_orientation: undirected
+    parameters:
+      resolution: 1.0
+      max_iter: 10
+      max_level: 10
+      seed: 42
+      top_k_sizes: 10
+    summary_fields:
+      - community_count
+      - modularity
+      - largest_community_size
+      - smallest_community_size
+      - top_community_sizes
+    correctness:
+      mode: distributional_tolerance
+      modularity_abs_tol: 0.05
+      community_count_rel_tol: 0.50
+      community_count_min_abs_tol: 5
+    timeout_s: 900
+    large_scale_timeout_s: 2400
+
+  - id: bfs_shortest_paths
+    title: Directed BFS / shortest-path hop distances from 5 fixed Cluster-0 sources
+    category: paths
+    graph_orientation: directed
+    parameters:
+      # Fixed Cluster-0 vertices present identically in every dataset from poc through s15m.
+      # PLT-01 and PRD-001 match the anchor nodes of q4/q5/q6 in benchmarks/spec.yaml.
+      sources: ["PLT-01", "PRD-001", "SUP-001", "DC-01", "CUS-0001"]
+      directed: true
+    summary_fields: [total_reachable_pairs, per_source]
+    correctness:
+      mode: exact
+      exact_per_source_fields: [reachable_nodes, max_distance, distance_histogram]
+      spark_sql_oracle: bellman_bfs_optimality_certificate
+    timeout_s: 600
+    large_scale_timeout_s: 1200
+
+  - id: triangle_count
+    title: Undirected simple-graph triangle count
+    category: clustering
+    graph_orientation: undirected_simple
+    parameters: {}
+    summary_fields: [total_triangles, max_vertex_triangles, vertices_with_triangles]
+    correctness:
+      mode: exact
+      exact_fields: [total_triangles, max_vertex_triangles, vertices_with_triangles]
+      spark_sql_oracle: exact_three_way_edge_join
+    timeout_s: 600
+    large_scale_timeout_s: 1800
+
+  - id: clustering_coefficient
+    title: Local and average undirected clustering coefficient
+    category: clustering
+    graph_orientation: undirected_simple
+    parameters: {}
+    summary_fields: [average_clustering, max_clustering, nonzero_vertices]
+    correctness:
+      mode: float_tolerance
+      abs_tol: 1.0e-9
+      exact_fields: [nonzero_vertices]
+      spark_sql_oracle: exact_three_way_edge_join_zero_check
+    timeout_s: 600
+    large_scale_timeout_s: 2400

@@ -262,24 +262,35 @@ def chart_agent():
     save(fig, "agent-per-call.png")
 
 # ================================================================ engine comparison (results/runs/*.jsonl)
-ENGINE_COLORS = {
-    "relate_databricks_app": "#1f5fa8", "relate_local": "#6f9fd6",
-    "networkx_databricks_app": "#d9822b", "networkx_local": "#f0c28f",
-    "gsql2rsql_warehouse (from app)": "#2a9d6f", "gsql2rsql_warehouse (from laptop)": "#8fd1b5",
-    "prograph_warehouse (from app)": "#8a4fbf", "prograph_warehouse (from laptop)": "#c6a6e3",
+BASE_COLORS = {
+    "relate_databricks_app": "#1f5fa8", "networkx_databricks_app": "#d9822b",
+    "networkx_analysis_databricks_app": "#b5651d",
+    "gsql2rsql_warehouse": "#2a9d6f", "prograph_warehouse": "#8a4fbf",
 }
-SHORT = {
-    "relate_databricks_app": "Relate in app", "relate_local": "Relate on laptop",
-    "networkx_databricks_app": "NetworkX in app", "networkx_local": "NetworkX on laptop",
-    "gsql2rsql_warehouse (from app)": "gsql2rsql on warehouse (from app)",
-    "gsql2rsql_warehouse (from laptop)": "gsql2rsql on warehouse (from laptop)",
-    "prograph_warehouse (from app)": "prograph on warehouse (from app)",
-    "prograph_warehouse (from laptop)": "prograph on warehouse (from laptop)",
+BASE_SHORT = {
+    "relate_databricks_app": "Relate in app", "networkx_databricks_app": "NetworkX in app",
+    "networkx_analysis_databricks_app": "NetworkX analysis in app",
+    "gsql2rsql_warehouse": "gsql2rsql on warehouse", "prograph_warehouse": "prograph on warehouse",
 }
-FAIL_TEXT = {"translate_error": "translate\nerror", "timeout": "timeout", "oom": "OOM", "error": "error",
-             "unsupported": "n/a"}
-APP_LABELS = ["relate_databricks_app", "networkx_databricks_app", "gsql2rsql_warehouse (from app)",
-              "prograph_warehouse (from app)"]
+SIZE_STYLE = {"MEDIUM": ("-", "o", 1.0), "LARGE": ("--", "s", 0.75), "XLARGE": (":", "D", 0.55),
+              "Small": ("-", "o", 1.0), "Medium": ("none", "*", 1.0)}
+SOURCE = "Source: results/runs/*.jsonl (exported from Delta by scripts/export_final_results.py)."
+
+
+def _tail(lb):
+    return lb.split()[-1].strip("()")
+
+
+def color(lb):
+    import matplotlib.colors as mc
+
+    base = BASE_COLORS.get(lb.split()[0], GREY)
+    k = SIZE_STYLE.get(_tail(lb), (None, None, 1.0))[2]
+    return mc.to_hex([1 - k * (1 - c) for c in mc.to_rgb(base)])
+
+
+def short(lb):
+    return f"{BASE_SHORT.get(lb.split()[0], lb.split()[0])} ({_tail(lb)})"
 
 
 def _engine_data():
@@ -291,178 +302,210 @@ def _engine_data():
     return summarize.summarize(rows), spec.query_ids(), rows
 
 
-def _ds_title(summary, ds):
-    for (lb, d, q), rec in summary.items():
-        if d == ds and rec.get("scale") and rec["scale"].get("nodes"):
-            sc = rec["scale"]
-            return f"{ds}: {sc['nodes']:,} nodes / {sc['edges']:,} edges"
-    return ds
+def _series(summary, lb, key, value):
+    """[(nodes, value)] over datasets for one label and record key, ok records only."""
+    from graphbench import summarize as sm
+
+    pts = []
+    for ds in sm.DATASET_ORDER:
+        rec = summary.get((lb, ds, key))
+        if rec and rec["status"] == "ok" and rec.get("scale", {}).get("nodes"):
+            v = value(rec)
+            if v is not None:
+                pts.append((rec["scale"]["nodes"], v))
+    return pts
 
 
-def chart_latency(summary, qids, datasets=("poc", "s100k", "s1m")):
-    datasets = [d for d in datasets if any(k[1] == d and k[0] in APP_LABELS for k in summary)]
-    fig, axes = plt.subplots(len(datasets), 1, figsize=(12.5, 3.9 * len(datasets)), squeeze=False)
-    for ax, ds in zip(axes[:, 0], datasets):
-        labels = [lb for lb in APP_LABELS if any(k[0] == lb and k[1] == ds for k in summary)]
-        w = 0.8 / max(1, len(labels))
-        ymax = 1
-        for i, lb in enumerate(labels):
-            for j, q in enumerate(qids):
-                rec = summary.get((lb, ds, q))
-                x = j - 0.4 + w * (i + 0.5)
-                if rec is None:
-                    continue
-                if rec["status"] != "ok":
-                    ax.annotate(FAIL_TEXT.get(rec["status"], rec["status"]), (x, 0.06), xytext=(0, 2),
-                                textcoords="offset points", ha="center", va="bottom", fontsize=7, rotation=90,
-                                color=ENGINE_COLORS[lb])
-                    continue
-                v = rec["warm_e2e_ms"] if rec["warm_e2e_ms"] is not None else rec["cold_e2e_ms"]
-                wrong = rec["correctness_flag"] == "silent_wrong_answer"
-                ax.bar(x, v, w, color=ENGINE_COLORS[lb], hatch="////" if wrong else None,
-                       edgecolor="#b00020" if wrong else "none", linewidth=1.2 if wrong else 0,
-                       label=SHORT[lb] if j == 0 else None)
-                if wrong:
-                    ax.annotate("wrong", (x, v), xytext=(0, 2), textcoords="offset points", ha="center",
-                                fontsize=7.5, color="#b00020", fontweight="bold")
-                ymax = max(ymax, v)
-        ax.set_yscale("log")
-        ax.set_ylim(0.05, ymax * 80)
-        ax.set_xticks(range(len(qids)))
-        ax.set_xticklabels([q.replace("_", " ", 1) for q in qids], fontsize=8.5)
-        ax.set_ylabel("ms, warm median (log)")
-        ax.set_title(_ds_title(summary, ds))
-        handles = [Patch(color=ENGINE_COLORS[lb], label=SHORT[lb]) for lb in labels]
-        handles.append(Patch(facecolor="white", edgecolor="#b00020", hatch="////", label="silent wrong answer"))
-        ax.legend(handles=handles, loc="upper left", fontsize=8, ncol=3)
-    fig.suptitle("End-to-end query time measured inside the Databricks App (lower is better)", fontsize=13, y=1.0)
-    fig.tight_layout(rect=(0, 0.03, 1, 0.99))
-    caption(fig, "Source: results/runs/*.jsonl. Client = benchmark-runner app (MEDIUM). Warehouse = serverless "
-                 "Small, result cache off. Median of warm runs; failures are labelled at the axis.")
-    save(fig, "latency-by-engine.png", IMAGES)
+def _warm(rec):
+    return rec["warm_e2e_ms"] if rec["warm_e2e_ms"] is not None else rec["cold_e2e_ms"]
 
 
-def chart_server_vs_client(summary, qids, ds="s100k"):
-    labels = [lb for lb in ("gsql2rsql_warehouse (from app)", "prograph_warehouse (from app)")
-              if any(k[0] == lb and k[1] == ds for k in summary)]
-    if not labels:
-        return
-    fig, axes = plt.subplots(1, len(labels), figsize=(6.2 * len(labels), 4.4), squeeze=False)
-    for ax, lb in zip(axes[0], labels):
-        xs, eng, over, names = [], [], [], []
-        for j, q in enumerate(qids):
-            rec = summary.get((lb, ds, q))
-            if not rec or rec["status"] != "ok" or rec["warm_engine_ms"] is None:
+def chart_latency_by_size(summary, qids):
+    """Query track: warm end-to-end time per query against graph size, every engine and app/warehouse size."""
+    from graphbench import summarize as sm
+
+    labels = sorted({k[0] for k in summary if k[0].split()[0] in BASE_SHORT
+                     and "analysis" not in k[0]}, key=sm.label_key)
+    fig, axes = plt.subplots(2, 4, figsize=(17, 8.5), sharex=True)
+    axes = axes.ravel()
+    for ax, q in zip(axes, qids):
+        for lb in labels:
+            pts = _series(summary, lb, q, _warm)
+            if not pts:
                 continue
-            xs.append(len(xs))
-            eng.append(rec["warm_engine_ms"] / 1000)
-            over.append(max(0.0, (rec["warm_e2e_ms"] - rec["warm_engine_ms"]) / 1000))
-            names.append(q.split("_", 1)[0])
-        ax.bar(xs, eng, 0.6, color=ENGINE_COLORS[lb], label="warehouse time (query history)")
-        ax.bar(xs, over, 0.6, bottom=eng, color="#cccccc", label="client, network, fetch, translate")
-        ax.set_xticks(xs)
-        ax.set_xticklabels(names)
-        ax.set_ylabel("Seconds, warm median")
-        ax.set_title(SHORT[lb])
-        ax.legend(loc="upper left", fontsize=8.5)
-    fig.suptitle(f"Where warehouse query time goes ({_ds_title(summary, ds)})", fontsize=12.5, y=1.0)
-    fig.tight_layout(rect=(0, 0.05, 1, 0.98))
-    caption(fig, "Warehouse time = total_time_ms of the statements in query history (excludes result fetch). "
-                 "The rest is measured by the app client.")
-    save(fig, "warehouse-server-vs-client.png", IMAGES)
+            ls, mk, _ = SIZE_STYLE[_tail(lb)]
+            ax.plot(*zip(*pts), color=color(lb), linestyle=ls, marker=mk, markersize=4, linewidth=1.4,
+                    label=short(lb))
+            wrong = [(n, v) for (n, v), ds in zip(pts, [d for d in sm.DATASET_ORDER
+                                                       if (summary.get((lb, d, q)) or {}).get("status") == "ok"])
+                     if summary[(lb, ds, q)]["correctness_flag"] == "silent_wrong_answer"]
+            if wrong:
+                ax.scatter(*zip(*wrong), s=60, facecolor="none", edgecolor="#b00020", linewidth=1.3, zorder=5)
+        ax.set_xscale("log")
+        ax.set_yscale("log")
+        ax.set_title(q, fontsize=10.5)
+        ax.set_ylabel("ms, warm median (log)")
+    ax = axes[-1]
+    ax.axis("off")
+    handles, names = axes[0].get_legend_handles_labels()
+    for a in axes[1:-1]:
+        for h, n in zip(*a.get_legend_handles_labels()):
+            if n not in names:
+                handles.append(h)
+                names.append(n)
+    handles.append(plt.Line2D([], [], marker="o", linestyle="none", markerfacecolor="none",
+                              markeredgecolor="#b00020", label="silent wrong answer"))
+    names.append("silent wrong answer (gsql2rsql q5, 10-hop cap)")
+    ax.legend(handles, names, loc="center", fontsize=8.5)
+    for a in axes[4:7]:
+        a.set_xlabel("Graph size (nodes, log)")
+    fig.suptitle("Query track: end-to-end time by graph size (lower is better). Only completed runs are plotted.",
+                 fontsize=13, y=1.0)
+    fig.tight_layout(rect=(0, 0.03, 1, 0.98))
+    caption(fig, f"{SOURCE} In-app engines: Databricks App MEDIUM/LARGE/XLARGE. Warehouse engines: serverless "
+                 "Small (all sizes) and Medium (10M, 15M), client in a serverless job, result cache off.")
+    save(fig, "latency-by-size.png", IMAGES)
+
+
+def chart_warehouse_by_size(summary, qids):
+    """SQL translators: warm time per query against size, Small warehouse line plus Medium points."""
+    import matplotlib.cm as cm
+
+    fig, axes = plt.subplots(1, 2, figsize=(14, 5.2), sharey=True)
+    qcolors = {q: cm.tab10(i) for i, q in enumerate(qids)}
+    for ax, eng in zip(axes, ("gsql2rsql_warehouse", "prograph_warehouse")):
+        for q in qids:
+            for wh in ("Small", "Medium"):
+                pts = _series(summary, f"{eng} ({wh})", q, _warm)
+                if not pts:
+                    continue
+                if wh == "Small":
+                    ax.plot(*zip(*pts), color=qcolors[q], marker="o", markersize=4, label=q)
+                else:
+                    ax.scatter(*zip(*pts), color=qcolors[q], marker="*", s=110, edgecolor="black", linewidth=0.4,
+                               zorder=5)
+        ax.set_xscale("log")
+        ax.set_yscale("log")
+        ax.set_xlabel("Graph size (nodes, log)")
+        ax.set_title(BASE_SHORT[eng].replace(" on warehouse", ""))
+    axes[0].set_ylabel("ms, warm median (log)")
+    axes[1].scatter([], [], marker="*", s=110, color="#999999", edgecolor="black", linewidth=0.4,
+                    label="Medium warehouse (10M, 15M)")
+    axes[1].legend(fontsize=8, loc="center left", bbox_to_anchor=(1.01, 0.5))
+    fig.suptitle("Cypher-to-SQL translators on a serverless SQL warehouse, 100k to 15M nodes", fontsize=13, y=1.0)
+    fig.tight_layout(rect=(0, 0.05, 1, 0.97))
+    caption(fig, f"{SOURCE} Lines: Small warehouse. Stars: Medium warehouse. gsql2rsql q2 does not translate; its "
+                 "q5 answer is wrong at every size (10-hop cap).")
+    save(fig, "warehouse-latency-by-size.png", IMAGES)
 
 
 def chart_memory(summary):
+    """Peak memory by size: measured points (open, and peak through queries and reload), projected dashed lines."""
+    import numpy as np
     from graphbench import summarize as sm
 
-    fig, (ax, ax2) = plt.subplots(1, 2, figsize=(12, 4.6))
-    limit = None
-    for lb, marker in (("relate_databricks_app", "o"), ("networkx_databricks_app", "s"),
-                       ("relate_local", "o"), ("networkx_local", "s")):
-        pts, oom, load = [], [], []
-        for ds in sm.DATASET_ORDER:
-            rec = summary.get((lb, ds, "_setup"))
-            if not rec or not rec.get("scale") or not rec["scale"].get("nodes"):
+    fig, ax = plt.subplots(figsize=(11.5, 6))
+    limits = {}
+    for eng in ("relate_databricks_app", "networkx_databricks_app"):
+        fit = []
+        for size in sm.SIZE_ORDER:
+            lb = f"{eng} ({size})"
+            ls, mk, _ = SIZE_STYLE[size]
+            opn = _series(summary, lb, "_setup", lambda r: r.get("peak_rss_mb"))
+            for ds in sm.DATASET_ORDER:
+                rec = summary.get((lb, ds, "_setup"))
+                if rec and (rec.get("compute") or {}).get("memory_limit_mb"):
+                    limits[size] = rec["compute"]["memory_limit_mb"]
+            if opn:
+                ax.plot(*zip(*opn), color=color(lb), marker=mk, linestyle=ls, markersize=5,
+                        label=f"{short(lb)}: open (measured)")
+            if size == "XLARGE":
+                fit = [(n, v) for n, v in opn if n >= 1e6]
+            oom = [(summary[(lb, ds, '_setup')]['scale']['nodes'], limits.get(size, 0))
+                   for ds in sm.DATASET_ORDER if (summary.get((lb, ds, "_setup")) or {}).get("status") == "oom"]
+            if oom:
+                ax.scatter(*zip(*oom), marker="X", s=90, color=color(lb), edgecolor="black", linewidth=0.5,
+                           zorder=5)
+        if fit:
+            k, b = np.polyfit([n / 1e6 for n, _ in fit], [v for _, v in fit], 1)
+            xs = np.array([max(n for n, _ in fit) / 1e6, 15.06])
+            ax.plot(xs * 1e6, k * xs + b, color=BASE_COLORS[eng], linestyle=(0, (2, 2)), linewidth=1.2,
+                    label=f"{BASE_SHORT[eng]}: open, projected ({k / 1024:.1f} GB per million nodes)")
+    for size, limit in limits.items():
+        ax.axhline(limit, color="#b00020", linestyle=SIZE_STYLE[size][0], linewidth=1)
+        ax.annotate(f"{size} limit {limit / 1024:.0f} GB", xy=(0.01, limit), xycoords=("axes fraction", "data"),
+                    xytext=(0, 3), textcoords="offset points", color="#b00020", fontsize=8.5)
+    ax.scatter([], [], marker="X", s=80, color="#777777", edgecolor="black", linewidth=0.5,
+               label="setup ran out of memory (plotted at the limit)")
+    ax.set_xscale("log")
+    ax.set_ylim(0, 110_000)
+    ax.set_xlabel("Graph size (nodes, log scale; edges about 4x)")
+    ax.set_ylabel("Peak RSS after opening the graph (MB)")
+    ax.legend(fontsize=7.5, loc="upper left", ncol=2)
+    ax.set_title("Memory of the in-app engines after opening the graph: measured (solid) and projected (dashed)")
+    fig.tight_layout(rect=(0, 0.05, 1, 1))
+    caption(fig, f"{SOURCE} Measured = setup-row peak RSS. Projection = linear fit to XLARGE measurements from 1M "
+                 "nodes up. Queries and the in-place reload need more (Relate's reload holds two copies).")
+    save(fig, "memory-by-size.png", IMAGES)
+
+
+def chart_ceiling(summary):
+    from graphbench import summarize as sm
+
+    cs = sm.ceilings(summary)
+    if not cs:
+        return
+    groups = [("relate_databricks_app", "query"), ("networkx_databricks_app", "query"),
+              ("networkx_analysis_databricks_app", "analysis")]
+    names = {"relate_databricks_app": "Relate, query track", "networkx_databricks_app": "NetworkX, query track",
+             "networkx_analysis_databricks_app": "NetworkX, analysis track"}
+
+    def m(d):
+        n = sm._nodes(summary, d)
+        return (n or 0) / 1e6
+
+    fig, ax = plt.subplots(figsize=(11, 5.2))
+    w = 0.26
+    ymax = 1
+    for i, (eng, _) in enumerate(groups):
+        for j, size in enumerate(sm.SIZE_ORDER):
+            c = next((c for c in cs if c["size"] == size and c["engine"] == eng), None)
+            if not c:
                 continue
-            n = rec["scale"]["nodes"]
-            q_peaks = [r.get("peak_rss_mb") for k, r in summary.items() if k[0] == lb and k[1] == ds]
-            peak = max([p for p in q_peaks if p] or [0]) or None
-            if rec["compute"] and rec["compute"].get("memory_limit_mb") and lb.endswith("_app"):
-                limit = rec["compute"]["memory_limit_mb"]
-            if rec["status"] == "oom":
-                oom.append((n, peak or 0))
-            elif peak:
-                pts.append((n, peak))
-            if rec["status"] == "ok" and rec.get("load_ms") is not None:
-                dl = (rec.get("metrics") or {}).get("download_ms") or 0
-                load.append((n, rec["load_ms"] / 1000, dl / 1000))
-        style = dict(color=ENGINE_COLORS[lb], marker=marker, linestyle="-" if lb.endswith("_app") else ":")
-        if pts:
-            ax.plot(*zip(*pts), label=SHORT[lb], **style)
-        if oom:
-            ax.scatter(*zip(*oom), marker="X", s=120, color=ENGINE_COLORS[lb], zorder=5,
-                       label=f"{SHORT[lb]}: killed (OOM)")
-        if load:
-            ax2.plot([p[0] for p in load], [p[1] for p in load], label=f"{SHORT[lb]}: load/open", **style)
-            dl = [p for p in load if p[2]]
-            if lb == "relate_databricks_app" and dl:
-                ax2.plot([p[0] for p in dl], [p[2] for p in dl], color=ENGINE_COLORS[lb], marker="^",
-                         linestyle="--", label="Relate in app: .rl download from volume")
-    if limit:
-        ax.axhline(limit, color="#b00020", linestyle="--", linewidth=1)
-        ax.annotate(f"app memory limit {limit / 1024:.0f} GB (MEDIUM)", xy=(0.02, limit),
-                    xycoords=("axes fraction", "data"), xytext=(0, 4), textcoords="offset points",
-                    color="#b00020", fontsize=9)
-        ax.set_ylim(0, limit * 1.12)
-    for a in (ax, ax2):
-        a.set_xscale("log")
-        a.set_xlabel("Graph size (nodes, log scale; edges about 4x)")
-        a.legend(fontsize=8)
-    ax.set_ylabel("Peak RSS of the engine process (MB)")
-    ax.set_title("Memory: the graph lives in process RAM")
-    ax2.set_yscale("log")
-    ax2.set_ylabel("Seconds (log)")
-    ax2.set_title("Time to get a queryable graph")
-    fig.suptitle("In-process engines by graph size: Databricks App (MEDIUM) vs laptop", fontsize=13, y=1.0)
-    fig.tight_layout(rect=(0, 0.04, 1, 0.98))
-    caption(fig, "Peak RSS includes Python, the engine and the loaded graph. OOM = the runner's watchdog or the "
-                 "kernel killed the engine process.")
-    save(fig, "in-process-memory-and-load.png", IMAGES)
-
-
-def chart_correctness(summary, qids, datasets=("poc", "s100k", "s1m")):
-    import numpy as np
-    from matplotlib.colors import ListedColormap
-
-    cats = ["correct", "silent_wrong_answer", "translate_error", "timeout", "oom", "error", "not run"]
-    colors = ["#5bb381", "#d7263d", "#f4a259", "#9b72cf", "#333333", "#999999", "#f2f2f2"]
-    labels = [lb for lb in APP_LABELS + ["relate_local", "networkx_local", "gsql2rsql_warehouse (from laptop)",
-                                         "prograph_warehouse (from laptop)"]
-              if any(k[0] == lb for k in summary)]
-    datasets = [d for d in datasets if any(k[1] == d for k in summary)]
-    fig, axes = plt.subplots(1, len(datasets), figsize=(4.3 * len(datasets) + 2.5, 0.42 * len(labels) + 2.2),
-                             squeeze=False)
-    for ax, ds in zip(axes[0], datasets):
-        grid = np.full((len(labels), len(qids)), cats.index("not run"))
-        for i, lb in enumerate(labels):
-            for j, q in enumerate(qids):
-                rec = summary.get((lb, ds, q))
-                if rec is None:
-                    continue
-                c = rec["correctness_flag"] if rec["status"] == "ok" else rec["status"]
-                grid[i, j] = cats.index(c) if c in cats else cats.index("error")
-        ax.imshow(grid, cmap=ListedColormap(colors), vmin=0, vmax=len(cats) - 1, aspect="auto")
-        ax.set_xticks(range(len(qids)))
-        ax.set_xticklabels([q.split("_", 1)[0] for q in qids])
-        ax.set_yticks(range(len(labels)))
-        ax.set_yticklabels([SHORT[lb] for lb in labels] if ax is axes[0][0] else [], fontsize=8.5)
-        ax.set_title(ds)
-        ax.grid(False)
-    fig.legend(handles=[Patch(color=c, label=k.replace("_", " ")) for k, c in zip(cats, colors)],
-               loc="lower center", ncol=len(cats), fontsize=8.5)
-    fig.suptitle("Correctness against the reference answer (Relate, cross-checked with NetworkX)", fontsize=12.5)
-    fig.tight_layout(rect=(0, 0.08, 1, 0.95))
-    save(fig, "correctness-matrix.png", IMAGES)
+            x = j + (i - 1) * w
+            ok = m(c["largest_fully_ok"])
+            b = ax.bar(x, ok, w * 0.92, color=BASE_COLORS[eng], label=names[eng] if j == 0 else None)
+            top = ok
+            if c["not_conclusive"]:
+                nc = max(m(d) for d in c["not_conclusive"])
+                if nc > ok:
+                    ax.bar(x, nc - ok, w * 0.92, bottom=ok, color="white", edgecolor=BASE_COLORS[eng],
+                           hatch="////", linewidth=0.8)
+                    top = nc
+            txt = f"{ok:.1f}M"
+            if c["first_failure"]:
+                f = m(c["first_failure"])
+                ax.plot([x - w / 2, x + w / 2], [f, f], color="#b00020", linewidth=2)
+                txt += f"\nfails {f:.0f}M"
+                top = max(top, f)
+            else:
+                txt += f"\nno failure\nto {m(c['largest_tried']):.0f}M"
+            ax.annotate(txt, (x, top), xytext=(0, 3), textcoords="offset points", ha="center", va="bottom",
+                        fontsize=7.5)
+            ymax = max(ymax, top)
+    ax.bar(0, 0, color="white", edgecolor="#555555", hatch="////", label="not conclusive (harness limit, not rerun)")
+    ax.plot([], [], color="#b00020", linewidth=2, label="first size with a failure")
+    lim = {c["size"]: c["memory_limit_mb"] for c in cs}
+    ax.set_xticks(range(len(sm.SIZE_ORDER)))
+    ax.set_xticklabels([f"{s}\n{lim[s] / 1024:.0f} GB memory limit" for s in sm.SIZE_ORDER])
+    ax.set_ylabel("Graph size (million nodes)")
+    ax.set_ylim(0, ymax * 1.45)
+    ax.legend(loc="upper left", fontsize=8.5)
+    ax.set_title("Largest graph where every setup and query row is ok, by Databricks App compute size")
+    fig.tight_layout(rect=(0, 0.06, 1, 1))
+    caption(fig, f"{SOURCE} Reported status: stall-guard timeouts at >= 95% of the memory limit count as out of "
+                 "memory (inferred). Reloads are not included; see the README table.")
+    save(fig, "app-size-ceiling.png", IMAGES)
 
 
 def engine_charts():
@@ -470,16 +513,17 @@ def engine_charts():
     if not summary:
         print("no results/runs/*.jsonl yet; skipping engine charts")
         return
-    chart_latency(summary, qids)
-    chart_server_vs_client(summary, qids)
+    chart_latency_by_size(summary, qids)
+    chart_warehouse_by_size(summary, qids)
     chart_memory(summary)
-    chart_correctness(summary, qids)
+    chart_ceiling(summary)
 
 
 if __name__ == "__main__":
-    chart_sweep()
-    chart_reload()
-    chart_same_source()
-    chart_incremental()
-    chart_agent()
+    if "--engines-only" not in sys.argv:
+        chart_sweep()
+        chart_reload()
+        chart_same_source()
+        chart_incremental()
+        chart_agent()
     engine_charts()

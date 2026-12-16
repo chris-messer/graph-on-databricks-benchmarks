@@ -32,23 +32,29 @@ def _run_once(adapter, q, timeout_s):
         signal.alarm(0)
 
 
-def build(dataset: str, timeout_s: float = 600.0) -> dict:
+def build(dataset: str, timeout_s: float = 600.0, engines: list[str] | None = None,
+          query_ids: list[str] | None = None) -> dict:
     s = spec.load()
-    names = s["reference_engines"]
-    engines = {}
+    names = engines or s["reference_engines"]
+    if query_ids:
+        s = dict(s, queries=[q for q in s["queries"] if q["id"] in query_ids])
+    out = {"dataset": dataset, "spec_version": s["spec_version"], "reference_engines": names, "queries": {}}
+    # One engine in memory at a time, so the reference build for large datasets needs max(), not sum(), of RAM.
+    by_engine: dict[str, dict] = {}
     for n in names:
         a = adapters.get(n)
         a.setup(dataset)
-        engines[n] = a
-    out = {"dataset": dataset, "spec_version": s["spec_version"], "reference_engines": names, "queries": {}}
-    for q in s["queries"]:
-        answers = {}
-        for n, a in engines.items():
+        by_engine[n] = {}
+        for q in s["queries"]:
             ok, _ = a.supports(q)
-            answers[n] = _run_once(a, q, timeout_s) if ok else (None, "unsupported", None)
-            sigs, err, ms = answers[n]
+            by_engine[n][q["id"]] = _run_once(a, q, timeout_s) if ok else (None, "unsupported", None)
+            sigs, err, ms = by_engine[n][q["id"]]
             print(f"[reference {dataset} {q['id']}] {n}: "
                   f"{'rows=' + str(len(sigs)) if sigs is not None else 'FAILED ' + str(err)} ({ms} ms)", flush=True)
+        a.teardown()
+        del a
+    for q in s["queries"]:
+        answers = {n: by_engine[n][q["id"]] for n in names}
         ref_name = next((n for n in names if answers[n][0] is not None), None)
         entry = {"engine": ref_name, "rows": None, "hash": None, "signatures": None, "cross_check": {}}
         if ref_name:
@@ -67,8 +73,6 @@ def build(dataset: str, timeout_s: float = 600.0) -> dict:
                                        **({} if agree else detail)}
         entry["errors"] = {n: answers[n][1] for n in names if answers[n][1]}
         out["queries"][q["id"]] = entry
-    for a in engines.values():
-        a.teardown()
     path = datasets.dataset_dir(dataset) / "expected.json"
     path.write_text(json.dumps(out))
     return out

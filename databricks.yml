@@ -2,7 +2,7 @@ bundle:
   name: graph-on-databricks-benchmarks
 
 include:
-  - resources/*.yml
+  - resources/app.yml
 
 variables:
   catalog:
@@ -21,6 +21,21 @@ variables:
   app_compute_size:
     description: Databricks Apps compute size for the benchmark runner (MEDIUM, LARGE or XLARGE)
     default: MEDIUM
+  app_name:
+    description: Name of the benchmark runner app
+    default: graph-bench-runner
+  run_tag:
+    description: Suffix for run ids and result file names, so two runner apps never share a file ("none" = no suffix)
+    default: none
+  dataset_root:
+    description: Volume folder the apps load dataset files from (datasets_spark = built by the jobs below)
+    default: datasets_spark
+  table_prefix:
+    description: Prefix of the Delta tables written by the generate job (spark_nodes_<size>, spark_edges_<size>)
+    default: spark_
+  bundle_files_root:
+    description: Workspace folder that holds each target's bundle files (<root>/<target>/files); the app-runs job deploys each app from its own target's files
+    default: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}
 
 targets:
   sandbox:
@@ -28,3 +43,130 @@ targets:
     # Workspace host comes from the CLI profile: databricks bundle deploy -p <profile>
     workspace:
       root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}
+    # The scratch schema and volume belong to this target only, so other targets can never create or drop them.
+    resources:
+      schemas:
+        graph_bench:
+          catalog_name: ${var.catalog}
+          name: ${var.schema}
+          comment: Graph-on-Databricks benchmark scratch schema (generated Delta tables + volume). Safe to drop.
+      volumes:
+        bench:
+          catalog_name: ${var.catalog}
+          schema_name: ${var.schema}
+          name: ${var.volume}
+          volume_type: MANAGED
+          comment: Dataset files (parquet, Relate .rl, expected results) and benchmark-runner results.
+      jobs:
+        # 1. Generate one graph size on serverless Spark into typed Delta tables.
+        graph_bench_generate:
+          name: graph-bench-generate-delta
+          parameters:
+            - name: dataset
+              default: s100k
+          tasks:
+            - task_key: generate
+              environment_key: gen
+              spark_python_task:
+                python_file: jobs/generate_delta.py
+                parameters: ["--dataset", "{{job.parameters.dataset}}", "--catalog", "${var.catalog}",
+                             "--schema", "${var.schema}", "--table-prefix", "${var.table_prefix}",
+                             "--repo-root", "${workspace.file_path}"]
+          environments:
+            - environment_key: gen
+              spec:
+                environment_version: "2"
+                dependencies: ["pyyaml>=6"]
+        # 2. Read that size's Delta tables; write Parquet, graph.rl, expected.json and manifest.json to the volume.
+        graph_bench_build_rl:
+          name: graph-bench-build-rl
+          parameters:
+            - name: dataset
+              default: s100k
+          tasks:
+            - task_key: build
+              environment_key: build
+              spark_python_task:
+                python_file: jobs/build_rl.py
+                parameters: ["--dataset", "{{job.parameters.dataset}}", "--catalog", "${var.catalog}",
+                             "--schema", "${var.schema}", "--volume", "${var.volume}",
+                             "--table-prefix", "${var.table_prefix}", "--dataset-root", "${var.dataset_root}",
+                             "--repo-root", "${workspace.file_path}"]
+          environments:
+            - environment_key: build
+              spec:
+                environment_version: "2"
+                dependencies: ["relate-db==1.5.0", "networkx==3.3", "pyyaml>=6", "psutil>=5.9"]
+        # 3. Run the in-app benchmark ladder on the three runner apps (MEDIUM, LARGE, XLARGE), one task per app.
+        #    Each task only orchestrates (start, deploy, trigger, poll, stop); the benchmarks run in the apps,
+        #    which write every result row to the Delta table app_bench_results themselves. Deploy the
+        #    sandbox-large and sandbox-xl targets first so their apps and files exist.
+        graph_bench_app_runs:
+          name: graph-bench-app-runs
+          # two, so one app size can be rerun (app_sizes=...) while another run is still going
+          max_concurrent_runs: 2
+          timeout_seconds: 50400
+          parameters:
+            - name: run_tag
+              default: app_final
+            - name: datasets
+              default: s100k,s400k,s1m,s1500k,s2m,s3m,s4m,s5m,s7m,s10m,s15m
+            - name: app_sizes
+              default: MEDIUM,LARGE,XLARGE
+            - name: tracks
+              default: query,analysis
+          tasks:
+            - task_key: medium
+              environment_key: orchestrate
+              spark_python_task:
+                python_file: jobs/app_runs.py
+                parameters: ["--app-name", "graph-bench-runner", "--compute-size", "MEDIUM",
+                             "--source-path", "${var.bundle_files_root}/sandbox/files",
+                             "--app-sizes", "{{job.parameters.app_sizes}}", "--run-tag", "{{job.parameters.run_tag}}",
+                             "--datasets", "{{job.parameters.datasets}}", "--tracks", "{{job.parameters.tracks}}",
+                             "--catalog", "${var.catalog}", "--schema", "${var.schema}", "--volume", "${var.volume}",
+                             "--repo-root", "${workspace.file_path}"]
+            - task_key: large
+              environment_key: orchestrate
+              spark_python_task:
+                python_file: jobs/app_runs.py
+                parameters: ["--app-name", "graph-bench-runner-large", "--compute-size", "LARGE",
+                             "--source-path", "${var.bundle_files_root}/sandbox-large/files",
+                             "--app-sizes", "{{job.parameters.app_sizes}}", "--run-tag", "{{job.parameters.run_tag}}",
+                             "--datasets", "{{job.parameters.datasets}}", "--tracks", "{{job.parameters.tracks}}",
+                             "--catalog", "${var.catalog}", "--schema", "${var.schema}", "--volume", "${var.volume}",
+                             "--repo-root", "${workspace.file_path}"]
+            - task_key: xlarge
+              environment_key: orchestrate
+              spark_python_task:
+                python_file: jobs/app_runs.py
+                parameters: ["--app-name", "graph-bench-runner-xl", "--compute-size", "XLARGE",
+                             "--source-path", "${var.bundle_files_root}/sandbox-xl/files",
+                             "--app-sizes", "{{job.parameters.app_sizes}}", "--run-tag", "{{job.parameters.run_tag}}",
+                             "--datasets", "{{job.parameters.datasets}}", "--tracks", "{{job.parameters.tracks}}",
+                             "--catalog", "${var.catalog}", "--schema", "${var.schema}", "--volume", "${var.volume}",
+                             "--repo-root", "${workspace.file_path}", "--max-hours", "13"]
+          environments:
+            - environment_key: orchestrate
+              spec:
+                environment_version: "4"
+                dependencies: ["databricks-sdk>=0.60", "pyyaml>=6", "psutil>=5.9"]
+
+  # A runner app at LARGE, same arrangement as sandbox-xl below.
+  sandbox-large:
+    workspace:
+      root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}
+    variables:
+      app_name: graph-bench-runner-large
+      app_compute_size: LARGE
+      run_tag: large
+
+  # A second runner app at XLARGE that can run beside the default one. It reuses the schema and volume
+  # deployed by the sandbox target (deploy that first) and has its own bundle state, app name and run tag.
+  sandbox-xl:
+    workspace:
+      root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}
+    variables:
+      app_name: graph-bench-runner-xl
+      app_compute_size: XLARGE
+      run_tag: xl

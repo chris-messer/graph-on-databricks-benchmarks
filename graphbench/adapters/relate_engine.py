@@ -32,19 +32,30 @@ class RelateLocal(Adapter):
         d["relate_expression_memory_limit"] = os.environ.get("RELATE_EXPRESSION_MEMORY_LIMIT", "default (256 MB)")
         return d
 
+    supports_reload = True
+
     def setup(self, dataset: str) -> dict:
+        dl = datasets.ensure_local(dataset, ("graph.rl",))
+        self.path = datasets.dataset_dir(dataset) / "graph.rl"
+        m = self._open()
+        return {"download_ms": dl.get("graph.rl", 0.0), **m, "file_mb": round(self.path.stat().st_size / 1e6, 1)}
+
+    def _open(self) -> dict:
         import relate
 
-        dl = datasets.ensure_local(dataset, ("graph.rl",))
-        path = datasets.dataset_dir(dataset) / "graph.rl"
         t0 = time.perf_counter()
-        self.conn = relate.connect(str(path), read_only=True)
+        self.conn = relate.connect(str(self.path), read_only=True)
         self.conn.statement_timeout = float(os.environ.get("GRAPHBENCH_TIMEOUT_S", "300"))
         nodes = self.conn.execute("MATCH (n) RETURN count(n) AS c").fetchone()["c"]
         edges = self.conn.execute("MATCH ()-[r]->() RETURN count(r) AS c").fetchone()["c"]
-        open_ms = self.now_ms(t0)
-        return {"download_ms": dl.get("graph.rl", 0.0), "load_ms": open_ms, "nodes": nodes, "edges": edges,
-                "file_mb": round(path.stat().st_size / 1e6, 1)}
+        return {"load_ms": self.now_ms(t0), "nodes": nodes, "edges": edges}
+
+    def reload(self) -> dict:
+        """Swap in a fresh connection while the old one is still open, as an app does when it reloads."""
+        old = self.conn
+        m = self._open()
+        old.close()
+        return {**m, "mode": "swap"}
 
     def run(self, query: dict) -> RunResult:
         t0 = time.perf_counter()

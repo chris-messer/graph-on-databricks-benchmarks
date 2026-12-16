@@ -63,5 +63,10 @@ NODE_PROP_COLUMNS = [c for c, _ in NODE_COLUMNS if c not in ("label",)]
 EDGE_PROP_COLUMNS = [c for c, _ in EDGE_COLUMNS if c not in ("src", "dst", "type")]
 
 
-def table_names(catalog: str, schema: str, dataset: str) -> tuple[str, str]:
-    return f"{catalog}.{schema}.nodes_{dataset}", f"{catalog}.{schema}.edges_{dataset}"
+def table_names(catalog: str, schema: str, dataset: str, prefix: str | None = None) -> tuple[str, str]:
+    """Delta tables of one dataset. GRAPHBENCH_TABLE_PREFIX ("" = the earlier laptop-built tables, "spark_" = the
+    tables written by jobs/generate_delta.py) selects the build method."""
+    import os
+
+    p = os.environ.get("GRAPHBENCH_TABLE_PREFIX", "") if prefix is None else prefix
+    return f"{catalog}.{schema}.{p}nodes_{dataset}", f"{catalog}.{schema}.{p}edges_{dataset}"

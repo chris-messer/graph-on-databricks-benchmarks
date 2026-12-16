@@ -64,11 +64,16 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("info")
     r = sub.add_parser("run")
+    r.add_argument("--track", default="query", choices=("query", "analysis"))
     r.add_argument("--engines", required=True)
     r.add_argument("--datasets", required=True)
     r.add_argument("--queries", default="")
     r.add_argument("--runs", type=int, default=4)
     r.add_argument("--timeout-s", type=float, default=300)
+    r.add_argument("--mem-limit-mb", type=float, default=None,
+                   help="watchdog limit in the app (default: container limit minus headroom; 0 = no watchdog)")
+    r.add_argument("--no-respect-ceilings", action="store_true",
+                   help="probe past analysis_spec.yaml memory ceilings instead of recording skipped/not-run")
     r.add_argument("--out", default=None, help="JSONL file to append rows to (default results/_raw/<run_id>.jsonl)")
     s = sub.add_parser("status")
     s.add_argument("run_id")
@@ -79,8 +84,9 @@ def main():
         print(json.dumps(call("GET", "/api/info"), indent=2))
         return
     if a.cmd == "run":
-        body = {"engines": a.engines.split(","), "datasets": a.datasets.split(","),
-                "queries": [q for q in a.queries.split(",") if q], "runs": a.runs, "timeout_s": a.timeout_s}
+        body = {"track": a.track, "engines": a.engines.split(","), "datasets": a.datasets.split(","),
+                "queries": [q for q in a.queries.split(",") if q], "runs": a.runs, "timeout_s": a.timeout_s,
+                "mem_limit_mb": a.mem_limit_mb, "respect_ceilings": not a.no_respect_ceilings}
         started = call("POST", "/api/runs", json=body)
         run_id = started["run_id"]
         print(f"started run {run_id}")

@@ -7,6 +7,7 @@ databricks-sql-connector>=4.9
 pyarrow>=20
 # the Apps base image ships NumPy 1.x; pyarrow>=20 needs NumPy 2
 numpy>=2
+scipy>=1.11
 pyyaml>=6
 psutil>=5.9
 relate-db==1.5.0

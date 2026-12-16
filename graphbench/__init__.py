@@ -3,4 +3,4 @@ import os
 
 os.environ.setdefault("RELATE_TELEMETRY", "off")
 
-RESULTS_SCHEMA_VERSION = "1.0"
+RESULTS_SCHEMA_VERSION = "1.1"

@@ -1,6 +1,7 @@
 """Describe where a benchmark ran (laptop, Databricks App container, SQL warehouse) and memory use."""
 from __future__ import annotations
 
+import functools
 import os
 import platform
 import resource
@@ -10,6 +11,11 @@ from pathlib import Path
 
 def is_databricks_app() -> bool:
     return bool(os.environ.get("DATABRICKS_APP_NAME"))
+
+
+def is_databricks_job() -> bool:
+    """A Databricks job task (serverless or cluster), as opposed to an app or a laptop."""
+    return bool(os.environ.get("DATABRICKS_RUNTIME_VERSION")) and not is_databricks_app()
 
 
 def peak_rss_mb() -> float:
@@ -57,12 +63,28 @@ def total_memory_mb() -> float | None:
         return None
 
 
+@functools.lru_cache(maxsize=1)
+def app_compute_size() -> tuple[str, str]:
+    """(size, source): the size the Apps API reports for this app, else the bundle variable."""
+    try:
+        from databricks.sdk import WorkspaceClient
+
+        size = WorkspaceClient().apps.get(os.environ["DATABRICKS_APP_NAME"]).compute_size
+        if size is not None:
+            return getattr(size, "value", str(size)), "apps_api"
+    except Exception:
+        pass
+    return os.environ.get("GRAPHBENCH_APP_COMPUTE_SIZE", "unknown"), "bundle_variable"
+
+
 def local_descriptor() -> dict:
     """The machine this Python process runs on, without hostnames or IDs."""
     if is_databricks_app():
+        size, source = app_compute_size()
         return {
             "location": "databricks_app",
-            "app_compute_size": os.environ.get("GRAPHBENCH_APP_COMPUTE_SIZE", "unknown"),
+            "app_compute_size": size,
+            "app_compute_size_source": source,
             "memory_limit_mb": cgroup_memory_limit_mb() or total_memory_mb(),
             "cpu_quota": cpu_quota(),
             "cpu_count": os.cpu_count(),
@@ -71,7 +93,7 @@ def local_descriptor() -> dict:
             "python": platform.python_version(),
         }
     return {
-        "location": "laptop",
+        "location": "databricks_job" if is_databricks_job() else "laptop",
         "memory_limit_mb": total_memory_mb(),
         "cpu_count": os.cpu_count(),
         "os": platform.system(),

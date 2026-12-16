@@ -23,9 +23,44 @@ datasets:
   s1m:
     clusters: 1229
     description: About 1M nodes and 4M edges.
+  s1500k:
+    clusters: 1844
+    description: About 1.5M nodes (memory-ceiling probe).
   s2m:
     clusters: 2458
     description: About 2M nodes and 8.3M edges (memory-ceiling probe for the in-app engines).
+  s3m:
+    clusters: 3687
+    description: About 3M nodes and 12.4M edges (memory-ceiling probe for larger app sizes).
+  s4m:
+    clusters: 4916
+    description: About 4M nodes and 16.6M edges (memory-ceiling probe for larger app sizes).
+  s5m:
+    clusters: 6145
+    description: About 5M nodes and 20.7M edges (memory-ceiling ladder, 5M steps).
+    relate_not_run: >-
+      not run: out of memory during build (serverless driver restarted twice; needs about 20 GB)
+  s7m:
+    clusters: 8603
+    description: About 7M nodes and 29M edges (between ladder steps, for the XLARGE NetworkX ceiling).
+    relate_not_run: >-
+      not run: out of memory (graph.rl build plus reference projected at about 31 GB, at the limit of a serverless job driver's 31.5 GB; not attempted, by scope decision)
+    networkx_not_run: >-
+      not run: out of memory (projected peak about 50 GB at about 7.2 GB per million nodes; the largest app, XLARGE, has 48 GB)
+  s10m:
+    clusters: 12290
+    description: About 10M nodes and 41M edges (memory-ceiling ladder, 5M steps).
+    relate_not_run: >-
+      not run: out of memory (graph.rl build projected at about 43 GB; a serverless job driver has about 31.5 GB)
+    networkx_not_run: >-
+      not run: out of memory (projected peak about 72 GB at about 7.2 GB per million nodes; the largest app, XLARGE, has 48 GB)
+  s15m:
+    clusters: 18435
+    description: About 15M nodes and 62M edges (memory-ceiling ladder, 5M steps).
+    relate_not_run: >-
+      not run: out of memory (graph.rl build projected at about 63 GB; a serverless job driver has about 31.5 GB)
+    networkx_not_run: >-
+      not run: out of memory (projected peak about 108 GB at about 7.2 GB per million nodes; the largest app, XLARGE, has 48 GB)
 
 # Reference engines for correctness, in order of preference. The reference build runs the first one and
 # cross-checks it against the second; every timed run is compared with the stored reference answer.

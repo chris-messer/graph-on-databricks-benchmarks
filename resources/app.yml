@@ -1,7 +1,7 @@
 resources:
   apps:
     graph_bench_runner:
-      name: graph-bench-runner
+      name: ${var.app_name}
       description: Runs the graph benchmark spec in-process (Relate, NetworkX) and against a SQL warehouse (gsql2rsql, prograph)
       # The app source is the bundle root, so the app and the local runner share the graphbench package.
       source_code_path: ..
@@ -21,6 +21,12 @@ resources:
             value_from: sql-warehouse
           - name: GRAPHBENCH_APP_COMPUTE_SIZE
             value: ${var.app_compute_size}
+          - name: GRAPHBENCH_RUN_TAG
+            value: ${var.run_tag}
+          - name: GRAPHBENCH_DATASET_ROOT
+            value: ${var.dataset_root}
+          - name: GRAPHBENCH_TABLE_PREFIX
+            value: ${var.table_prefix}
       resources:
         - name: sql-warehouse
           description: Warehouse the gsql2rsql and prograph adapters run on
@@ -30,6 +36,6 @@ resources:
         - name: bench-volume
           description: Dataset files and run results
           uc_securable:
-            securable_full_name: ${resources.volumes.bench.catalog_name}.${resources.volumes.bench.schema_name}.${resources.volumes.bench.name}
+            securable_full_name: ${var.catalog}.${var.schema}.${var.volume}
             securable_type: VOLUME
             permission: WRITE_VOLUME

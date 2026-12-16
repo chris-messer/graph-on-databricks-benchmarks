@@ -1,9 +1,10 @@
-"""Aggregate results rows into one record per (engine, client location, dataset, query).
+"""Aggregate results rows into one record per (engine and where it ran, dataset, query or algorithm).
 
-Used by make_charts.py and scripts/summarize.py, and meant as the reference reader for the future showcase
-app: it shows how to go from raw rows to "cold time, warm median, status, correctness".
+Used by make_charts.py and the README, and meant as the reference reader for the future showcase app: it shows
+how to go from raw rows to "cold time, warm median, status, correctness". Tables and charts use each row's
+reported_status when present (see the README, "Reported status"), and the raw status otherwise.
 
-    python -m graphbench.summarize results/runs/*.jsonl
+    python -m graphbench.summarize [results/runs/*.jsonl]
 """
 from __future__ import annotations
 
@@ -16,9 +17,15 @@ from pathlib import Path
 from . import results, spec
 
 ROOT = Path(__file__).resolve().parent.parent
-DATASET_ORDER = ["poc", "s100k", "s400k", "s1m", "s2m"]
+DATASET_ORDER = ["poc", "s100k", "s400k", "s1m", "s1500k", "s2m", "s3m", "s4m", "s5m", "s7m", "s10m", "s15m", "s20m",
+                 "s25m", "s30m"]
+SIZE_ORDER = ["MEDIUM", "LARGE", "XLARGE"]
+WAREHOUSE_ORDER = ["Small", "Medium", "Large"]
 ENGINE_ORDER = ["relate_databricks_app", "networkx_databricks_app", "gsql2rsql_warehouse", "prograph_warehouse",
-                "relate_local", "networkx_local"]
+                "networkx_analysis_databricks_app", "relate_local", "networkx_local"]
+APP_ENGINES = ("relate_databricks_app", "networkx_databricks_app", "networkx_analysis_databricks_app")
+FAILURES = ("oom", "timeout", "error", "translate_error", "unsupported")
+NOT_RUN = ("not_run_oom", "skipped")
 
 
 def load_all(pattern: str | None = None) -> list[dict]:
@@ -29,12 +36,35 @@ def load_all(pattern: str | None = None) -> list[dict]:
     return rows
 
 
+def status_of(row: dict) -> str:
+    return row.get("reported_status") or row["status"]
+
+
 def label(row: dict) -> str:
+    """Engine plus where it ran: app compute size for in-app engines, warehouse size for warehouse engines run
+    from a Databricks job, client location otherwise."""
     e = row["engine"]
-    if (row.get("compute") or {}).get("location") == "sql_warehouse":
-        where = (row.get("client") or {}).get("location", "?")
-        return f"{e} (from {'app' if where == 'databricks_app' else where})"
+    comp, cl = row.get("compute") or {}, row.get("client") or {}
+    if comp.get("location") == "sql_warehouse":
+        if cl.get("location") == "databricks_job":
+            return f"{e} ({comp.get('warehouse_size')})"
+        if cl.get("location") == "databricks_app":
+            return f"{e} (from app, {cl.get('app_compute_size')})"
+        return f"{e} (from {cl.get('location', '?')})"
+    if comp.get("location") == "databricks_app":
+        return f"{e} ({comp.get('app_compute_size')})"
     return e
+
+
+def label_key(lb: str):
+    base = lb.split()[0]
+    tail = lb.split()[-1].strip("()")
+    size = SIZE_ORDER.index(tail) if tail in SIZE_ORDER else WAREHOUSE_ORDER.index(tail) if tail in WAREHOUSE_ORDER else -1
+    return (ENGINE_ORDER.index(base) if base in ENGINE_ORDER else 99, "laptop" in lb, size, lb)
+
+
+def _row_key(r: dict) -> str:
+    return r["query_id"] or ("_reload" if r["phase"] == "reload" else "_setup")
 
 
 def _med(xs):
@@ -43,30 +73,35 @@ def _med(xs):
 
 
 def summarize(rows: list[dict]) -> dict:
-    """{(label, dataset, query_id or '_setup'): record}. The latest run_id wins per key."""
+    """{(label, dataset, query_id or '_setup' or '_reload'): record}. The latest run_id wins per key."""
     groups: dict[tuple, list[dict]] = defaultdict(list)
     for r in rows:
-        groups[(label(r), r["dataset"], r["query_id"] or "_setup")].append(r)
+        groups[(label(r), r["dataset"], _row_key(r))].append(r)
     out = {}
     for key, rs in groups.items():
         latest = max(r["run_id"] for r in rs)
         rs = [r for r in rs if r["run_id"] == latest]
-        ok = [r for r in rs if r["status"] == "ok"]
+        ok = [r for r in rs if status_of(r) == "ok"]
         rec = {"engine": rs[0]["engine"], "label": key[0], "dataset": key[1], "query_id": key[2],
                "engine_version": rs[0]["engine_version"], "scale": rs[0]["scale"], "compute": rs[0]["compute"],
-               "client": rs[0]["client"], "run_id": latest}
-        if key[2] == "_setup":
+               "client": rs[0]["client"], "run_id": latest, "track": rs[0].get("track", "query")}
+        if key[2] in ("_setup", "_reload"):
             r = rs[0]
-            rec.update(status=r["status"], error=r["error"], load_ms=r["engine_ms"], setup_ms=r["e2e_ms"],
+            rec.update(status=status_of(r), raw_status=r["status"], reason=r.get("reported_reason"),
+                       error=r["error"], load_ms=r["engine_ms"], setup_ms=r["e2e_ms"],
                        peak_rss_mb=r["peak_rss_mb"], metrics=r["metrics"])
         elif ok:
             cold = [r for r in ok if r["run_kind"] == "cold"]
             warm = [r for r in ok if r["run_kind"] == "warm"]
             flags = {r["correctness_flag"] for r in ok}
             flag = ("silent_wrong_answer" if "silent_wrong_answer" in flags
-                    else "correct" if flags == {"correct"} else "unverified")
-            failed_later = [r for r in rs if r["status"] != "ok"]
-            rec.update(status="ok", correctness_flag=flag, rows=ok[-1]["rows"],
+                    else "disagrees_with_prograph" if "disagrees_with_prograph" in flags
+                    else next(iter(flags)) if flags in ({"correct"}, {"agrees_with_prograph"}) else "unverified")
+            bases = {r.get("correctness_basis") for r in ok}
+            failed_later = [r for r in rs if status_of(r) != "ok"]
+            rec.update(status="ok", correctness_flag=flag,
+                       correctness_basis=next(iter(bases)) if len(bases) == 1 else "mixed",
+                       rows=ok[-1]["rows"], result_hash=ok[-1].get("result_hash"),
                        expected_rows=(ok[-1].get("correctness_detail") or {}).get("expected_rows"),
                        cold_e2e_ms=cold[0]["e2e_ms"] if cold else None,
                        cold_engine_ms=cold[0]["engine_ms"] if cold else None,
@@ -74,11 +109,13 @@ def summarize(rows: list[dict]) -> dict:
                        warm_engine_ms=_med([r["engine_ms"] for r in warm]),
                        warm_runs=len(warm), peak_rss_mb=max((r["peak_rss_mb"] or 0) for r in ok) or None,
                        known_issue=ok[0].get("known_issue"),
-                       later_failure=failed_later[0]["status"] if failed_later else None,
-                       sql_chars=(ok[0].get("metrics") or {}).get("sql_chars"))
+                       later_failure=status_of(failed_later[0]) if failed_later else None,
+                       sql_chars=(ok[0].get("metrics") or {}).get("sql_chars"),
+                       summary=(ok[-1].get("metrics") or {}).get("summary"))
         else:
             r = rs[0]
-            rec.update(status=r["status"], error=r["error"], correctness_flag=None, known_issue=r.get("known_issue"),
+            rec.update(status=status_of(r), raw_status=r["status"], reason=r.get("reported_reason"),
+                       error=r["error"], correctness_flag=None, known_issue=r.get("known_issue"),
                        peak_rss_mb=r.get("peak_rss_mb"), cold_e2e_ms=r.get("e2e_ms"))
         out[key] = rec
     return out
@@ -94,25 +131,53 @@ def fmt_ms(v) -> str:
     return f"{v / 1000:,.1f} s"
 
 
+def status_text(rec: dict) -> str:
+    st = rec["status"]
+    if st == "oom":
+        return "OOM (inferred)" if (rec.get("reason") or "").startswith("inferred") else "OOM"
+    return {"translate_error": "translate error", "unsupported": "unsupported", "timeout": "timeout",
+            "error": "error", "harness_limited": "not conclusive", "not_run_oom": "not run (OOM)",
+            "skipped": "not run (OOM)"}.get(st, st)
+
+
+BASIS_MARK = {"networkx_reference": "", "expected_answers": "", "spark_sql_crosscheck": " (Spark SQL check)",
+              "prograph_cross_check": " (checked against prograph)"}
+
+
 def cell(rec: dict | None) -> str:
     if rec is None:
-        return "not run"
+        return "–"
     if rec["status"] != "ok":
-        return {"translate_error": "translate error", "unsupported": "unsupported", "timeout": "timeout",
-                "oom": "OOM", "error": "error"}.get(rec["status"], rec["status"])
+        return status_text(rec)
     s = fmt_ms(rec["warm_e2e_ms"] if rec["warm_e2e_ms"] is not None else rec["cold_e2e_ms"])
-    if rec["correctness_flag"] == "silent_wrong_answer":
-        s += f" **wrong ({rec['rows']} of {rec['expected_rows']} rows)**"
-    elif rec["correctness_flag"] == "unverified":
+    flag = rec["correctness_flag"]
+    if flag == "silent_wrong_answer":
+        s += f" **wrong ({rec['rows']} of {rec['expected_rows']} rows)**" if rec.get("expected_rows") else " **wrong**"
+    elif flag == "agrees_with_prograph":
+        s += " (checked against prograph)"
+    elif flag == "disagrees_with_prograph":
+        s += f" **disagrees with prograph ({rec['rows']} vs {rec['expected_rows']} rows)**"
+    elif flag == "unverified":
         s += " (unverified)"
+    else:
+        s += BASIS_MARK.get(rec.get("correctness_basis"), "")
     return s
 
 
-def markdown_table(summary: dict, dataset: str, labels: list[str]) -> str:
-    qids = spec.query_ids()
-    head = "| Query | " + " | ".join(labels) + " |\n|---|" + "---|" * len(labels) + "\n"
+def _ids(track: str) -> list[str]:
+    if track == "analysis":
+        from .analysis import spec as analysis_spec
+
+        return analysis_spec.algorithm_ids()
+    return spec.query_ids()
+
+
+def markdown_table(summary: dict, dataset: str, labels: list[str], track: str = "query") -> str:
+    ids = _ids(track)
+    head = f"| {'Algorithm' if track == 'analysis' else 'Query'} | " + " | ".join(labels) + " |\n|---|" \
+        + "---|" * len(labels) + "\n"
     lines = []
-    for q in qids:
+    for q in ids:
         cells = []
         for lb in labels:
             rec = summary.get((lb, dataset, q))
@@ -124,24 +189,181 @@ def markdown_table(summary: dict, dataset: str, labels: list[str]) -> str:
     return head + "\n".join(lines)
 
 
+def _peak(summary: dict, lb: str, d: str) -> float | None:
+    return max([summary[k].get("peak_rss_mb") or 0 for k in summary if k[0] == lb and k[1] == d] or [0]) or None
+
+
+def _nodes(summary: dict, d: str | None) -> int | None:
+    if not d:
+        return None
+    scales = [r["scale"] for k, r in summary.items() if k[1] == d and r.get("scale") and r["scale"].get("nodes")]
+    sc = next((x for x in scales if not x.get("approx")), scales[0] if scales else {})
+    return sc.get("nodes")
+
+
+def ds_name(summary: dict, d: str | None) -> str:
+    n = _nodes(summary, d)
+    if not d:
+        return "none"
+    return f"{n / 1e6:.1f}M" if n and n >= 1e6 else f"{n / 1e3:.0f}k" if n else d
+
+
 def setup_table(summary: dict, labels: list[str]) -> str:
-    """Load time and peak memory per (engine, dataset) for in-process engines."""
-    head = "| Engine | Dataset | Status | Download (ms) | Open / load (ms) | Peak RSS (MB) | Memory limit (MB) |\n" \
-           "|---|---|---|---|---|---|---|\n"
+    """Load time, reload and peak memory per (engine, dataset) for in-process engines."""
+    head = ("| Engine | Dataset | Setup | Download (ms) | Open / load (ms) | Reload | Reload (ms) | Peak RSS (MB) "
+            "| Memory limit (MB) |\n|---|---|---|---|---|---|---|---|---|\n")
     lines = []
     for lb in labels:
         for d in DATASET_ORDER:
             rec = summary.get((lb, d, "_setup"))
-            if not rec or rec["compute"].get("location") == "sql_warehouse":
+            if not rec or (rec["compute"] or {}).get("location") == "sql_warehouse" or rec["status"] in NOT_RUN:
                 continue
-            peak = max([rec.get("peak_rss_mb") or 0] + [summary[k].get("peak_rss_mb") or 0 for k in summary
-                                                        if k[0] == lb and k[1] == d and k[2] != "_setup"]) or None
+            rl = summary.get((lb, d, "_reload"))
+            peak = _peak(summary, lb, d)
             m = rec.get("metrics") or {}
-            limit = rec["compute"].get("memory_limit_mb")
-            lines.append(f"| {lb} | {d} | {rec['status']} | {fmt_ms(m.get('download_ms') or None)} | "
-                         f"{fmt_ms(m.get('load_ms'))} | {f'{peak:,.0f}' if peak else '–'} | "
-                         f"{f'{limit:,.0f}' if limit else '–'} |")
+            limit = (rec["compute"] or {}).get("memory_limit_mb")
+            no_reload = rec.get("track") == "analysis"
+            lines.append(f"| {lb} | {d} | {status_text(rec) if rec['status'] != 'ok' else 'ok'} | "
+                         f"{fmt_ms(m.get('download_ms') or None)} | "
+                         f"{fmt_ms(rec.get('load_ms')) if rec['status'] == 'ok' else '–'} | "
+                         f"{'–' if no_reload else (status_text(rl) if rl['status'] != 'ok' else 'ok') if rl else 'not run'} | "
+                         f"{fmt_ms(rl.get('load_ms')) if rl and rl['status'] == 'ok' else '–'} | "
+                         f"{f'{peak:,.0f}' if peak else '–'} | {f'{limit:,.0f}' if limit else '–'} |")
     return head + "\n".join(lines)
+
+
+def _cell_statuses(summary: dict, lb: str, d: str, with_reload: bool = False) -> list[dict]:
+    keys = [k for k in summary if k[0] == lb and k[1] == d and (with_reload or k[2] != "_reload")]
+    return [summary[k] for k in keys]
+
+
+def ceilings(summary: dict) -> list[dict]:
+    """Per (in-app engine and track, app size): the largest size where every setup and query row is ok, the first
+    size with a failure (oom, timeout, error), the sizes that are only harness-limited (not conclusive), the reload
+    ceiling, and the first size not run."""
+    out = []
+    for eng in APP_ENGINES:
+        for size in SIZE_ORDER:
+            lb = f"{eng} ({size})"
+            tried = [d for d in DATASET_ORDER if (lb, d, "_setup") in summary
+                     and summary[(lb, d, "_setup")]["status"] not in NOT_RUN]
+            if not tried:
+                continue
+            not_run = [d for d in DATASET_ORDER if (lb, d, "_setup") in summary
+                       and summary[(lb, d, "_setup")]["status"] in NOT_RUN]
+            comp = summary[(lb, tried[0], "_setup")]["compute"] or {}
+            fully_ok, failed, inconclusive = [], [], []
+            for d in tried:
+                sts = [r["status"] for r in _cell_statuses(summary, lb, d)]
+                if all(s == "ok" for s in sts):
+                    fully_ok.append(d)
+                elif any(s in FAILURES for s in sts):
+                    failed.append(d)
+                elif "harness_limited" in sts:
+                    inconclusive.append(d)
+            first_fail = failed[0] if failed else None
+            how = None
+            if first_fail:
+                recs = [r for r in _cell_statuses(summary, lb, first_fail) if r["status"] in FAILURES]
+                setup = summary[(lb, first_fail, "_setup")]
+                r = setup if setup["status"] in FAILURES else recs[0]
+                where = "setup" if r is setup else ", ".join(sorted({x["query_id"] for x in recs}))
+                how = (where, status_text(r))
+            reload_ok = [d for d in tried if (summary.get((lb, d, "_reload")) or {}).get("status") == "ok"]
+            reload_fail = next((d for d in tried if (lb, d, "_reload") in summary
+                                and summary[(lb, d, "_reload")]["status"] in FAILURES), None)
+            last = fully_ok[-1] if fully_ok else None
+            out.append({
+                "size": size, "engine": eng, "track": "analysis" if "analysis" in eng else "query",
+                "memory_limit_mb": comp.get("memory_limit_mb"), "cpu_count": comp.get("cpu_count"),
+                "cpu_quota": comp.get("cpu_quota"), "largest_fully_ok": last,
+                "peak_rss_mb": _peak(summary, lb, last) if last else None,
+                "first_failure": first_fail, "failure": how, "not_conclusive": inconclusive,
+                "reload_last_ok": reload_ok[-1] if reload_ok else None, "reload_first_failure": reload_fail,
+                "first_not_run": not_run[0] if not_run else None, "largest_tried": tried[-1],
+            })
+    return out
+
+
+SHORT_ENGINE = {"relate_databricks_app": "Relate", "networkx_databricks_app": "NetworkX",
+                "networkx_analysis_databricks_app": "NetworkX", "gsql2rsql_warehouse": "gsql2rsql",
+                "prograph_warehouse": "prograph"}
+
+
+def ceiling_table(summary: dict) -> str:
+    head = ("| Engine, track | App size (memory limit) | Largest fully ok | First failure (how) | Not conclusive "
+            "(harness limited) | Reload: last ok / first failure | Not run from |\n|---|---|---|---|---|---|---|\n")
+    lines = []
+    for c in ceilings(summary):
+        lim = f"{c['size']} ({c['memory_limit_mb'] / 1024:.0f} GB)" if c["memory_limit_mb"] else c["size"]
+        fail = f"{ds_name(summary, c['first_failure'])}, {c['failure'][0]}: {c['failure'][1]}" if c["first_failure"] else \
+            f"none up to {ds_name(summary, c['largest_tried'])}"
+        inc = ", ".join(ds_name(summary, d) for d in c["not_conclusive"]) or "–"
+        rel = "–" if c["track"] == "analysis" else \
+            f"{ds_name(summary, c['reload_last_ok'])} / {ds_name(summary, c['reload_first_failure']) if c['reload_first_failure'] else 'none'}"
+        nr = c["first_not_run"]
+        lines.append(f"| {SHORT_ENGINE[c['engine']]}, {c['track']} | {lim} | {ds_name(summary, c['largest_fully_ok'])} | "
+                     f"{fail} | {inc} | {rel} | {ds_name(summary, nr) if nr else '–'} |")
+    return head + "\n".join(lines)
+
+
+def translator_labels(summary: dict) -> list[str]:
+    return sorted({k[0] for k in summary if k[0].split()[0] in ("gsql2rsql_warehouse", "prograph_warehouse")
+                   and k[0].split()[-1].strip("()") in WAREHOUSE_ORDER}, key=label_key)
+
+
+def translator_table(summary: dict, engine: str) -> str:
+    """Warm e2e per query and dataset for one warehouse engine (rows: dataset and warehouse size)."""
+    qids = spec.query_ids()
+    head = "| Dataset | Warehouse | " + " | ".join(f"`{q.split('_', 1)[0]}`" for q in qids) + " |\n|---|---|" \
+        + "---|" * len(qids) + "\n"
+    lines = []
+    for d in DATASET_ORDER:
+        for lb in [lb for lb in translator_labels(summary) if lb.startswith(engine + " ")]:
+            if (lb, d, "_setup") not in summary:
+                continue
+            cells = [cell(summary.get((lb, d, q))) for q in qids]
+            lines.append(f"| {ds_name(summary, d)} | {lb.split()[-1].strip('()')} | " + " | ".join(cells) + " |")
+    return head + "\n".join(lines)
+
+
+def translator_agreement(summary: dict, warehouse: str = "Small") -> dict:
+    """{dataset: (queries where gsql2rsql and prograph return the same answer hash, queries compared)} for sizes
+    without reference answers."""
+    out = {}
+    for d in DATASET_ORDER:
+        a, b = f"gsql2rsql_warehouse ({warehouse})", f"prograph_warehouse ({warehouse})"
+        same, n = [], 0
+        for q in spec.query_ids():
+            ra, rb = summary.get((a, d, q)), summary.get((b, d, q))
+            if not (ra and rb and ra["status"] == "ok" and rb["status"] == "ok"):
+                continue
+            if ra["correctness_flag"] != "unverified" and rb["correctness_flag"] != "unverified":
+                continue
+            n += 1
+            if ra["result_hash"] == rb["result_hash"]:
+                same.append(q)
+        if n:
+            out[d] = (same, n)
+    return out
+
+
+def app_labels_for(summary: dict, dataset: str, track: str = "query") -> list[str]:
+    engines = ("networkx_analysis_databricks_app",) if track == "analysis" else \
+        ("relate_databricks_app", "networkx_databricks_app")
+    labels = [f"{e} ({s})" for e in engines for s in SIZE_ORDER if (f"{e} ({s})", dataset, "_setup") in summary]
+    if track == "query":
+        labels += [lb for lb in translator_labels(summary) if (lb, dataset, "_setup") in summary]
+    return labels
+
+
+def basis_counts(summary: dict, rows: list[dict]) -> dict:
+    """{(dataset, correctness_basis): count} over ok analysis rows."""
+    c: dict = defaultdict(int)
+    for r in rows:
+        if r.get("track") == "analysis" and status_of(r) == "ok" and r["phase"] == "query":
+            c[(r["dataset"], r.get("correctness_basis"))] += 1
+    return dict(c)
 
 
 def main(argv=None):
@@ -150,15 +372,30 @@ def main(argv=None):
     for f in argv or [str(ROOT / "results" / "runs" / "*.jsonl")]:
         rows.extend(load_all(f))
     summary = summarize(rows)
-    labels = sorted({k[0] for k in summary}, key=lambda s: (ENGINE_ORDER.index(s.split()[0])
-                                                           if s.split()[0] in ENGINE_ORDER else 99, s))
+    print("# Benchmark summary\n\nGenerated by `python -m graphbench.summarize` from results/runs/*.jsonl. Warm median "
+          "end-to-end time, ms unless marked s; reported status (see the README).\n")
+    print("## Ceiling by app size (reported status)\n")
+    print(ceiling_table(summary))
+    print("\n## Query track\n")
     for d in DATASET_ORDER:
-        present = [lb for lb in labels if any(k[0] == lb and k[1] == d for k in summary)]
-        if present:
-            print(f"\n### {d}\n")
-            print(markdown_table(summary, d, present))
-    print("\n### Setup and memory (in-process engines)\n")
-    print(setup_table(summary, labels))
+        labels = app_labels_for(summary, d)
+        if labels:
+            print(f"\n### {d} ({ds_name(summary, d)} nodes)\n")
+            print(markdown_table(summary, d, labels))
+    for e in ("gsql2rsql_warehouse", "prograph_warehouse"):
+        print(f"\n### {e} by size\n")
+        print(translator_table(summary, e))
+    print("\n### gsql2rsql vs prograph answer agreement where no reference exists (Small warehouse)\n")
+    for d, (same, n) in translator_agreement(summary).items():
+        print(f"- {d}: {len(same)} of {n} unverified queries agree ({', '.join(q.split('_', 1)[0] for q in same)})")
+    print("\n## Analysis track\n")
+    for d in DATASET_ORDER:
+        labels = app_labels_for(summary, d, "analysis")
+        if labels:
+            print(f"\n### {d} ({ds_name(summary, d)} nodes)\n")
+            print(markdown_table(summary, d, labels, "analysis"))
+    print("\n## Setup, reload and memory (in-process engines)\n")
+    print(setup_table(summary, sorted({k[0] for k in summary if k[0].split()[0] in APP_ENGINES}, key=label_key)))
 
 
 if __name__ == "__main__":
