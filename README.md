@@ -6,7 +6,7 @@ Benchmarks of graph workloads on Databricks, on one seeded supply-chain graph at
 
 | Track | What it tests | Tools | Headline answer |
 |---|---|---|---|
-| **Retrieval** | Answering 7 Cypher queries over graph data in Delta tables | Relate, NetworkX (in a Databricks App); gsql2rsql, prograph (on a SQL warehouse) | In-app engines answer in milliseconds but stop at 4M to 5M nodes (app or build memory). The SQL translators ran every size to 15M at 0.4 to 130 s per query. Only gsql2rsql returned a wrong answer. |
+| **Retrieval** | Answering 7 Cypher queries over graph data in Delta tables | [Relate](https://github.com/relatedb/relate), [NetworkX](https://networkx.org) (in a Databricks App); [gsql2rsql](https://github.com/graphlagoon/gsql2rsql), [prograph](https://pypi.org/project/prograph/) (on a SQL warehouse) | In-app engines answer in milliseconds but stop at 4M to 5M nodes (app or build memory). The SQL translators ran every size to 15M at 0.4 to 130 s per query. Only gsql2rsql returned a wrong answer. |
 | **Analysis** | Whole-graph algorithms: PageRank, connected components, Louvain, BFS shortest paths, triangle count, clustering coefficient | NetworkX (in a Databricks App); nodeweave (on serverless Spark) | NetworkX is fastest on components and BFS but stops at 5M. nodeweave ran all six algorithms at 15M. The two engines agree wherever both ran. |
 
 **How answers were judged.**
@@ -36,10 +36,10 @@ Benchmarks of graph workloads on Databricks, on one seeded supply-chain graph at
 
 | Tool | What it is | Track | Where it ran | Sizes tested |
 |---|---|---|---|---|
-| [Relate](https://github.com/relatedb/relate) 1.5.0 | Embedded Cypher database; the graph is a prebuilt `.rl` file loaded into memory | Retrieval | Databricks App: MEDIUM, LARGE, XLARGE | 100k to 4M |
+| [Relate](https://github.com/relatedb/relate) [1.5.0](https://github.com/relatedb/relate/releases/tag/v1.5.0) | Embedded Cypher database; the graph is a prebuilt `.rl` file loaded into memory | Retrieval | Databricks App: MEDIUM, LARGE, XLARGE | 100k to 4M |
 | [NetworkX](https://networkx.org) 3.3 | Python graph library; each retrieval query is hand-written Python, not Cypher | Retrieval and analysis | Databricks App: MEDIUM, LARGE, XLARGE | 100k to 5M |
-| [gsql2rsql](https://pypi.org/project/gsql2rsql/) 0.12.2 | Translates openCypher to Databricks SQL (recursive CTEs) | Retrieval | Serverless SQL warehouse: Small (Medium at 10M and 15M) | 100k to 15M |
-| [prograph](https://gitlab.com/briceg/prograph) 1.5.0 | Translates Cypher to SQL through a YAML mapping of tables to labels | Retrieval | Serverless SQL warehouse: Small (Medium at 10M and 15M) | 100k to 15M |
+| [gsql2rsql](https://github.com/graphlagoon/gsql2rsql) 0.12.2 | Translates openCypher to Databricks SQL (recursive CTEs) | Retrieval | Serverless SQL warehouse: Small (Medium at 10M and 15M) | 100k to 15M |
+| [prograph](https://pypi.org/project/prograph/) 1.5.0 | Translates Cypher to SQL through a YAML mapping of tables to labels | Retrieval | Serverless SQL warehouse: Small (Medium at 10M and 15M) | 100k to 15M |
 | nodeweave 0.5.0 | Proprietary Databricks library: pure-Python, GraphFrames-style graph algorithms on Spark DataFrames (22 algorithms) | Analysis | Serverless Spark job | 100k to 15M |
 
 **App sizes** are Databricks App compute sizes. Measured memory limits: MEDIUM 8 GB, LARGE 12 GB (not 16), XLARGE 48 GB.
