@@ -265,12 +265,13 @@ def chart_agent():
 BASE_COLORS = {
     "relate_databricks_app": "#1f5fa8", "networkx_databricks_app": "#d9822b",
     "networkx_analysis_databricks_app": "#b5651d",
-    "gsql2rsql_warehouse": "#2a9d6f", "prograph_warehouse": "#8a4fbf",
+    "gsql2rsql_warehouse": "#2a9d6f", "prograph_warehouse": "#8a4fbf", "nodeweave_serverless": "#1b7f9e",
 }
 BASE_SHORT = {
     "relate_databricks_app": "Relate in app", "networkx_databricks_app": "NetworkX in app",
     "networkx_analysis_databricks_app": "NetworkX analysis in app",
     "gsql2rsql_warehouse": "gsql2rsql on warehouse", "prograph_warehouse": "prograph on warehouse",
+    "nodeweave_serverless": "nodeweave on serverless Spark",
 }
 SIZE_STYLE = {"MEDIUM": ("-", "o", 1.0), "LARGE": ("--", "s", 0.75), "XLARGE": (":", "D", 0.55),
               "Small": ("-", "o", 1.0), "Medium": ("none", "*", 1.0)}
@@ -504,8 +505,83 @@ def chart_ceiling(summary):
     ax.set_title("Largest graph where every setup and query row is ok, by Databricks App compute size")
     fig.tight_layout(rect=(0, 0.06, 1, 1))
     caption(fig, f"{SOURCE} Reported status: stall-guard timeouts at >= 95% of the memory limit count as out of "
-                 "memory (inferred). Reloads are not included; see the README table.")
+                 "memory (inferred). Reloads are not included; see results/SUMMARY.md.")
     save(fig, "app-size-ceiling.png", IMAGES)
+
+
+def chart_retrieval_1m(summary, qids):
+    """Retrieval head-to-head at 1M nodes: warm time per query, one bar per tool (largest app or Small warehouse)."""
+    import numpy as np
+
+    tools = [("relate_databricks_app (XLARGE)", "Relate (app, XLARGE)"),
+             ("networkx_databricks_app (XLARGE)", "NetworkX (app, XLARGE)"),
+             ("gsql2rsql_warehouse (Small)", "gsql2rsql (Small warehouse)"),
+             ("prograph_warehouse (Small)", "prograph (Small warehouse)")]
+    fig, ax = plt.subplots(figsize=(13, 5.4))
+    w = 0.2
+    x = np.arange(len(qids))
+    for i, (lb, name) in enumerate(tools):
+        for j, q in enumerate(qids):
+            rec = summary.get((lb, "s1m", q))
+            xi = x[j] + (i - 1.5) * w
+            if not rec or rec["status"] != "ok":
+                ax.annotate("translate\nerror", (xi, 0.3), ha="center", va="bottom", fontsize=6.5,
+                            color="#b00020")
+                continue
+            v = _warm(rec)
+            wrong = rec["correctness_flag"] == "silent_wrong_answer"
+            ax.bar(xi, v, w * 0.92, color=BASE_COLORS[lb.split()[0]], edgecolor="#b00020" if wrong else "none",
+                   linewidth=1.8 if wrong else 0, hatch="xx" if wrong else None, label=name if j == 0 else None)
+            ax.annotate(f"{fmt_s(v / 1000)} s" if v >= 1000 else f"{v:.1f} ms" if v < 10 else f"{v:.0f} ms",
+                        (xi, v), xytext=(0, 2), textcoords="offset points", ha="center", va="bottom", fontsize=6.5,
+                        rotation=90)
+    ax.bar(0, 0, color="white", edgecolor="#b00020", hatch="xx", label="wrong answer (gsql2rsql q5: 42 of 385 rows)")
+    ax.set_yscale("log")
+    ax.set_ylim(0.05, 2e6)
+    ax.set_xticks(x)
+    ax.set_xticklabels(qids, fontsize=9)
+    ax.set_ylabel("ms, warm median (log scale)")
+    ax.legend(fontsize=8.5, loc="upper left", ncol=3)
+    ax.set_title("Retrieval at 1M nodes: time per query by tool (lower is better)")
+    fig.tight_layout(rect=(0, 0.05, 1, 1))
+    caption(fig, f"{SOURCE} Every bar not marked wrong matches the reference answer. App times are measured in the "
+                 "app process; warehouse times from a serverless job, result cache off.")
+    save(fig, "retrieval-1m.png", IMAGES)
+
+
+def chart_analysis_by_size(summary):
+    """Analysis track: time per algorithm against graph size, NetworkX in each app size vs nodeweave on serverless
+    Spark."""
+    from graphbench import summarize as sm
+    from graphbench.analysis import spec as analysis_spec
+
+    algos = analysis_spec.algorithm_ids()
+    fig, axes = plt.subplots(2, 3, figsize=(15, 8), sharex=True)
+    for ax, a in zip(axes.ravel(), algos):
+        for size in sm.SIZE_ORDER:
+            lb = f"networkx_analysis_databricks_app ({size})"
+            pts = _series(summary, lb, a, _warm)
+            if pts:
+                ls, mk, _ = SIZE_STYLE[size]
+                ax.plot(*zip(*pts), color=color(lb), linestyle=ls, marker=mk, markersize=4, linewidth=1.4,
+                        label=f"NetworkX in app ({size})")
+        pts = _series(summary, "nodeweave_serverless", a, _warm)
+        if pts:
+            ax.plot(*zip(*pts), color=BASE_COLORS["nodeweave_serverless"], marker="o", markersize=4.5,
+                    linewidth=2, label="nodeweave on serverless Spark")
+        ax.set_xscale("log")
+        ax.set_yscale("log")
+        ax.set_title(a, fontsize=10.5)
+        ax.set_ylabel("ms (log)")
+    for ax in axes[1]:
+        ax.set_xlabel("Graph size (nodes, log)")
+    axes[0][0].legend(fontsize=8, loc="upper left")
+    fig.suptitle("Analysis track: time per algorithm by graph size (lower is better). NetworkX lines end where "
+                 "the app runs out of memory.", fontsize=12.5, y=1.0)
+    fig.tight_layout(rect=(0, 0.04, 1, 0.98))
+    caption(fig, f"{SOURCE} NetworkX: warm median in the app. nodeweave: one cold run per algorithm in a serverless "
+                 "Spark job, including Spark planning and checkpoint writes.")
+    save(fig, "analysis-by-size.png", IMAGES)
 
 
 def engine_charts():
@@ -513,6 +589,8 @@ def engine_charts():
     if not summary:
         print("no results/runs/*.jsonl yet; skipping engine charts")
         return
+    chart_retrieval_1m(summary, qids)
+    chart_analysis_by_size(summary)
     chart_latency_by_size(summary, qids)
     chart_warehouse_by_size(summary, qids)
     chart_memory(summary)

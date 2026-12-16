@@ -27,6 +27,12 @@ scope:
         (or laptop) and executes NetworkX 3.3 algorithms single-process. Fast at small/medium scale
         with zero cluster startup, but bounded by container RAM (~7.0 GB peak RSS per 1M nodes
         including Louvain coarsening structures).
+    distributed_spark:
+      engines: [nodeweave_serverless]
+      notes: >-
+        nodeweave 0.5.0, a proprietary Databricks library of GraphFrames-style algorithms on Spark DataFrames,
+        run on serverless Spark by a separate job that is not part of this repo. Its result rows follow
+        results.schema.json and are published in results/runs/serverless-analysis-nodeweave.jsonl.
   correctness_crosscheck:
     spark_sql:
       notes: >-

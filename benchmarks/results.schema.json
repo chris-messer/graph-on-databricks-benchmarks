@@ -46,17 +46,17 @@
     "rss_mb": {"type": ["number", "null"]},
     "compute": {
       "type": ["object", "null"],
-      "description": "Where the engine executed. location is laptop, databricks_app or sql_warehouse; plus generic size facts (app_compute_size, memory_limit_mb, warehouse_size, serverless). No IDs or hostnames.",
-      "properties": {"location": {"enum": ["laptop", "databricks_app", "sql_warehouse"]}}
+      "description": "Where the engine executed. location is laptop, databricks_app, sql_warehouse or serverless_spark_job; plus generic size facts (app_compute_size, memory_limit_mb, warehouse_size, serverless). No IDs or hostnames.",
+      "properties": {"location": {"enum": ["laptop", "databricks_app", "sql_warehouse", "serverless_spark_job"]}}
     },
     "client": {
       "type": ["object", "null"],
-      "description": "Where e2e_ms was measured: laptop, databricks_app, or databricks_job (a serverless job task acting as the warehouse client).",
-      "properties": {"location": {"enum": ["laptop", "databricks_app", "databricks_job"]}}
+      "description": "Where e2e_ms was measured: laptop, databricks_app, databricks_job (a serverless job task acting as the warehouse client), or serverless_spark_job (engine and timer in the same serverless Spark job).",
+      "properties": {"location": {"enum": ["laptop", "databricks_app", "databricks_job", "serverless_spark_job"]}}
     },
     "track": {"enum": ["query", "analysis"], "description": "query: the Cypher query spec (benchmarks/spec.yaml); analysis: graph algorithms (benchmarks/analysis_spec.yaml)."},
-    "correctness_basis": {"enum": ["expected_answers", "prograph_cross_check", "networkx_reference", "spark_sql_crosscheck", "unverified", null],
-                          "description": "What the answer was checked against: expected_answers (reference answers, query track), prograph_cross_check (prograph's warehouse result where no reference exists), networkx_reference (an independent NetworkX run, analysis track), spark_sql_crosscheck (an independent Spark SQL computation, analysis track), unverified."},
+    "correctness_basis": {"enum": ["expected_answers", "prograph_cross_check", "networkx_reference", "spark_sql_crosscheck", "size_invariant", "unverified", null],
+                          "description": "What the answer was checked against: expected_answers (reference answers, query track), prograph_cross_check (prograph's warehouse result where no reference exists), networkx_reference (a separate NetworkX run of the same algorithm code, analysis track), spark_sql_crosscheck (an independent Spark SQL computation or shortest-path certificate, analysis track), size_invariant (q5 only: its answer is the same 385 rows at every size by construction, so it is compared with the reference answer from smaller sizes), unverified."},
     "reported_status": {"enum": ["ok", "unsupported", "translate_error", "error", "timeout", "oom", "skipped", "not_run_oom", "harness_limited"],
                         "description": "Status used in tables and charts. Equals status except: stall-guard timeouts at >= 95% of the memory limit are reported as oom (inferred); harness_limited marks cells that failed because of a harness setting and were not rerun (not conclusive); not_run_oom marks sizes not attempted because a smaller size ran out of memory or the size was projected not to fit."},
     "reported_reason": {"type": ["string", "null"], "description": "Why reported_status differs from status, or why a row was not run."},
