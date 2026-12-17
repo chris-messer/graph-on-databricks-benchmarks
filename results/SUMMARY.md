@@ -345,17 +345,161 @@ Each nodeweave summary compared with NetworkX's from the apps (largest app size 
 | `q6_point_two_hop` | `exact` | Which distinct suppliers supply parts used in product PRD-001, returning their supplier IDs sorted? |
 | `q7_single_sourced_critical` | `exact` | Which critical parts (critical = true) are supplied by exactly one supplier, returning their part IDs sorted? |
 
+### ontop_warehouse by size
+
+| Dataset | Warehouse | `q1` | `q2` | `q3` | `q4` | `q5` | `q6` | `q7` |
+|---|---|---|---|---|---|---|---|---|
+| 101k | Small | 433 | 660 | 983 | 2,633 | unsupported | 716 | 387 |
+| 401k | Small | 608 | 969 | 1,363 | 3,282 | unsupported | 717 | 496 |
+| 1.0M | Small | 794 | 1,465 | 1,340 | 4,021 | unsupported | 868 | 769 |
+| 1.5M | Small | 977 | 1,749 | 1,707 | 4,518 | unsupported | 1,022 | 905 |
+| 2.0M | Small | 843 | 1,931 | 1,955 | 4,834 | unsupported | 1,089 | 1,175 |
+| 3.0M | Small | 881 | 2,107 (unverified) | 2,482 (unverified) | 5,779 | unsupported | 1,170 | 1,255 |
+| 4.0M | Small | 951 | 2,272 (unverified) | 4,211 (unverified) | 5,885 | unsupported | 1,326 | 1,396 |
+| 5.0M | Small | 962 (checked against prograph) | 2,389 (checked against prograph) | 5,440 (checked against prograph) | 7,169 (checked against prograph) | unsupported | 1,320 (checked against prograph) | 1,370 (checked against prograph) |
+| 7.0M | Small | 970 (unverified) | 2,325 (unverified) | 6,453 (unverified) | 8,783 (unverified) | unsupported | 1,393 (unverified) | 1,641 (unverified) |
+| 10.0M | Small | 1,115 (unverified) | 2,659 (unverified) | 11.7 s (unverified) | 11.9 s (unverified) | unsupported | 1,505 (unverified) | 2,009 (unverified) |
+| 15.1M | Small | 2,849 (unverified) | 3,083 (unverified) | 14.0 s (unverified) | 8,236 (unverified) | unsupported | 1,671 (unverified) | 2,799 (unverified) |
+
+### ontop_warehouse vs Cypher translators where no SPARQL reference exists (Small warehouse)
+
+- s3m: 2 of 2 unverified queries match Cypher answer hash (q2, q3)
+- s4m: 2 of 2 unverified queries match Cypher answer hash (q2, q3)
+- s7m: 6 of 6 unverified queries match Cypher answer hash (q1, q2, q3, q4, q6, q7)
+- s10m: 6 of 6 unverified queries match Cypher answer hash (q1, q2, q3, q4, q6, q7)
+- s15m: 6 of 6 unverified queries match Cypher answer hash (q1, q2, q3, q4, q6, q7)
+
 ### s100k (101k nodes)
 
 | Query | ontop_warehouse (Small) |
 |---|---|
-| `q1_one_hop` | 392 |
-| `q2_topk_then_match` | 653 |
-| `q3_three_hop` | 907 |
-| `q4_vlp_bounded` | 2,394 |
+| `q1_one_hop` | 433 |
+| `q2_topk_then_match` | 660 |
+| `q3_three_hop` | 983 |
+| `q4_vlp_bounded` | 2,633 |
 | `q5_vlp_unbounded` | unsupported |
-| `q6_point_two_hop` | 596 |
-| `q7_single_sourced_critical` | 368 |
+| `q6_point_two_hop` | 716 |
+| `q7_single_sourced_critical` | 387 |
+
+### s400k (401k nodes)
+
+| Query | ontop_warehouse (Small) |
+|---|---|
+| `q1_one_hop` | 608 |
+| `q2_topk_then_match` | 969 |
+| `q3_three_hop` | 1,363 |
+| `q4_vlp_bounded` | 3,282 |
+| `q5_vlp_unbounded` | unsupported |
+| `q6_point_two_hop` | 717 |
+| `q7_single_sourced_critical` | 496 |
+
+### s1m (1.0M nodes)
+
+| Query | ontop_warehouse (Small) |
+|---|---|
+| `q1_one_hop` | 794 |
+| `q2_topk_then_match` | 1,465 |
+| `q3_three_hop` | 1,340 |
+| `q4_vlp_bounded` | 4,021 |
+| `q5_vlp_unbounded` | unsupported |
+| `q6_point_two_hop` | 868 |
+| `q7_single_sourced_critical` | 769 |
+
+### s1500k (1.5M nodes)
+
+| Query | ontop_warehouse (Small) |
+|---|---|
+| `q1_one_hop` | 977 |
+| `q2_topk_then_match` | 1,749 |
+| `q3_three_hop` | 1,707 |
+| `q4_vlp_bounded` | 4,518 |
+| `q5_vlp_unbounded` | unsupported |
+| `q6_point_two_hop` | 1,022 |
+| `q7_single_sourced_critical` | 905 |
+
+### s2m (2.0M nodes)
+
+| Query | ontop_warehouse (Small) |
+|---|---|
+| `q1_one_hop` | 843 |
+| `q2_topk_then_match` | 1,931 |
+| `q3_three_hop` | 1,955 |
+| `q4_vlp_bounded` | 4,834 |
+| `q5_vlp_unbounded` | unsupported |
+| `q6_point_two_hop` | 1,089 |
+| `q7_single_sourced_critical` | 1,175 |
+
+### s3m (3.0M nodes)
+
+| Query | ontop_warehouse (Small) |
+|---|---|
+| `q1_one_hop` | 881 |
+| `q2_topk_then_match` | 2,107 (unverified) |
+| `q3_three_hop` | 2,482 (unverified) |
+| `q4_vlp_bounded` | 5,779 |
+| `q5_vlp_unbounded` | unsupported |
+| `q6_point_two_hop` | 1,170 |
+| `q7_single_sourced_critical` | 1,255 |
+
+### s4m (4.0M nodes)
+
+| Query | ontop_warehouse (Small) |
+|---|---|
+| `q1_one_hop` | 951 |
+| `q2_topk_then_match` | 2,272 (unverified) |
+| `q3_three_hop` | 4,211 (unverified) |
+| `q4_vlp_bounded` | 5,885 |
+| `q5_vlp_unbounded` | unsupported |
+| `q6_point_two_hop` | 1,326 |
+| `q7_single_sourced_critical` | 1,396 |
+
+### s5m (5.0M nodes)
+
+| Query | ontop_warehouse (Small) |
+|---|---|
+| `q1_one_hop` | 962 (checked against prograph) |
+| `q2_topk_then_match` | 2,389 (checked against prograph) |
+| `q3_three_hop` | 5,440 (checked against prograph) |
+| `q4_vlp_bounded` | 7,169 (checked against prograph) |
+| `q5_vlp_unbounded` | unsupported |
+| `q6_point_two_hop` | 1,320 (checked against prograph) |
+| `q7_single_sourced_critical` | 1,370 (checked against prograph) |
+
+### s7m (7.0M nodes)
+
+| Query | ontop_warehouse (Small) |
+|---|---|
+| `q1_one_hop` | 970 (unverified) |
+| `q2_topk_then_match` | 2,325 (unverified) |
+| `q3_three_hop` | 6,453 (unverified) |
+| `q4_vlp_bounded` | 8,783 (unverified) |
+| `q5_vlp_unbounded` | unsupported |
+| `q6_point_two_hop` | 1,393 (unverified) |
+| `q7_single_sourced_critical` | 1,641 (unverified) |
+
+### s10m (10.0M nodes)
+
+| Query | ontop_warehouse (Small) |
+|---|---|
+| `q1_one_hop` | 1,115 (unverified) |
+| `q2_topk_then_match` | 2,659 (unverified) |
+| `q3_three_hop` | 11.7 s (unverified) |
+| `q4_vlp_bounded` | 11.9 s (unverified) |
+| `q5_vlp_unbounded` | unsupported |
+| `q6_point_two_hop` | 1,505 (unverified) |
+| `q7_single_sourced_critical` | 2,009 (unverified) |
+
+### s15m (15.1M nodes)
+
+| Query | ontop_warehouse (Small) |
+|---|---|
+| `q1_one_hop` | 2,849 (unverified) |
+| `q2_topk_then_match` | 3,083 (unverified) |
+| `q3_three_hop` | 14.0 s (unverified) |
+| `q4_vlp_bounded` | 8,236 (unverified) |
+| `q5_vlp_unbounded` | unsupported |
+| `q6_point_two_hop` | 1,671 (unverified) |
+| `q7_single_sourced_critical` | 2,799 (unverified) |
 
 ## Setup, reload and memory (in-process engines)
 

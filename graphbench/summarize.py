@@ -319,14 +319,42 @@ def translator_table(summary: dict, engine: str) -> str:
     qids = spec.query_ids()
     head = "| Dataset | Warehouse | " + " | ".join(f"`{q.split('_', 1)[0]}`" for q in qids) + " |\n|---|---|" \
         + "---|" * len(qids) + "\n"
+    eng_labels = sorted(
+        {k[0] for k in summary if k[0].startswith(engine + " ") and k[0].split()[-1].strip("()") in WAREHOUSE_ORDER},
+        key=label_key,
+    )
     lines = []
     for d in DATASET_ORDER:
-        for lb in [lb for lb in translator_labels(summary) if lb.startswith(engine + " ")]:
+        for lb in eng_labels:
             if (lb, d, "_setup") not in summary:
                 continue
             cells = [cell(summary.get((lb, d, q))) for q in qids]
             lines.append(f"| {ds_name(summary, d)} | {lb.split()[-1].strip('()')} | " + " | ".join(cells) + " |")
     return head + "\n".join(lines)
+
+
+def sparql_agreement(summary: dict, warehouse: str = "Small") -> dict:
+    """{dataset: (matched_queries, compared_queries)} comparing unverified SPARQL rows against prograph/gsql2rsql."""
+    out = {}
+    sp = f"ontop_warehouse ({warehouse})"
+    pg = f"prograph_warehouse ({warehouse})"
+    gs = f"gsql2rsql_warehouse ({warehouse})"
+    for d in DATASET_ORDER:
+        same, n = [], 0
+        for q in spec.query_ids():
+            rs = summary.get((sp, d, q))
+            if not (rs and rs["status"] == "ok" and rs.get("correctness_flag") == "unverified"):
+                continue
+            rp, rg = summary.get((pg, d, q)), summary.get((gs, d, q))
+            refs = [r for r in (rp, rg) if r and r["status"] == "ok" and r.get("result_hash")]
+            if not refs:
+                continue
+            n += 1
+            if any(rs["result_hash"] == r["result_hash"] for r in refs):
+                same.append(q)
+        if n:
+            out[d] = (same, n)
+    return out
 
 
 def translator_agreement(summary: dict, warehouse: str = "Small") -> dict:
@@ -456,6 +484,13 @@ def main(argv=None):
             expr = q.get("language_expressibility", "exact")
             question = " ".join(str(q.get("question", q.get("title", ""))).split())
             print(f"| `{q['id']}` | `{expr}` | {question} |")
+        print("\n### ontop_warehouse by size\n")
+        print(translator_table(summary, "ontop_warehouse"))
+        agr = sparql_agreement(summary)
+        if agr:
+            print("\n### ontop_warehouse vs Cypher translators where no SPARQL reference exists (Small warehouse)\n")
+            for d, (same, n) in agr.items():
+                print(f"- {d}: {len(same)} of {n} unverified queries match Cypher answer hash ({', '.join(q.split('_', 1)[0] for q in same)})")
         for d in DATASET_ORDER:
             labels = app_labels_for(summary, d, "sparql")
             if labels:

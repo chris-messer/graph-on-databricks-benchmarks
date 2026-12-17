@@ -98,7 +98,7 @@ def current_user_id() -> int:
 
 
 def server_times(windows: list[tuple[float, float]], expected_min: int | None = None,
-                 wait_s: float = 90.0, user_id: int | None = None,
+                 wait_s: float = 150.0, user_id: int | None = None,
                  client_app_substr: str = "SQL Connector for Python") -> list[dict | None]:
     """Server-side time for each client-side run window, from query history.
 
@@ -129,12 +129,35 @@ def server_times(windows: list[tuple[float, float]], expected_min: int | None = 
                 break
         # Only the adapters' own statements: other clients of the same principal (CLI, notebooks) are
         # excluded, and the adapters disable the result cache, so cache hits are never theirs.
-        finished = [q for q in found if q.metrics is not None and q.metrics.total_time_ms is not None
-                    and getattr(q.status, "value", str(q.status)) in ("FINISHED", "FAILED", "CANCELED")
-                    and client_app_substr in (getattr(q, "client_application", None)
-                                              or "SQL Connector for Python")
-                    and not q.metrics.result_from_cache]
+        has_app_attr = any(getattr(q, "client_application", None) is not None for q in found)
+        finished = [
+            q for q in found
+            if q.metrics is not None and q.metrics.total_time_ms is not None
+            and getattr(q.status, "value", str(q.status)) in ("FINISHED", "FAILED", "CANCELED")
+            and (
+                not has_app_attr
+                or client_app_substr in (getattr(q, "client_application", None) or "SQL Connector for Python")
+            )
+            and not q.metrics.result_from_cache
+        ]
         if len(finished) >= expected_min or time.time() > deadline:
+            if len(finished) < expected_min:
+                sample = [
+                    (
+                        getattr(q.status, "value", str(q.status)),
+                        q.metrics is None,
+                        getattr(q.metrics, "total_time_ms", None) if q.metrics else None,
+                        getattr(q, "client_application", None),
+                        getattr(q.metrics, "result_from_cache", None) if q.metrics else None,
+                    )
+                    for q in found[:2]
+                ]
+                print(
+                    f"WARN server_times timeout: found={len(found)} finished={len(finished)} "
+                    f"expected={expected_min} uid={user_id or current_user_id()} "
+                    f"app_substr={client_app_substr!r} lo={lo} hi={hi} sample={sample}",
+                    flush=True,
+                )
             break
         time.sleep(5)
     bounds = [(s * 1000, e * 1000) for s, e in windows]
@@ -155,11 +178,18 @@ def server_times(windows: list[tuple[float, float]], expected_min: int | None = 
         if not hits:
             out.append(None)
             continue
-        out.append({
+        srv = {
             "statements": len(hits),
             "total_time_ms": float(sum(q.metrics.total_time_ms for q in hits)),
             "execution_time_ms": float(sum(q.metrics.execution_time_ms or 0 for q in hits)),
             "compilation_time_ms": float(sum(q.metrics.compilation_time_ms or 0 for q in hits)),
             "result_from_cache": any(bool(q.metrics.result_from_cache) for q in hits),
-        })
+        }
+        for attr in ("rows_read_count", "rows_produced_count", "read_bytes", "read_files_bytes",
+                     "read_files_count", "pruned_files_count", "pruned_bytes", "network_sent_bytes",
+                     "spill_to_disk_bytes", "task_total_time_ms", "photon_total_time_ms"):
+            vals = [getattr(q.metrics, attr, None) for q in hits]
+            if any(v is not None for v in vals):
+                srv[attr] = int(sum(v or 0 for v in vals))
+        out.append(srv)
     return out

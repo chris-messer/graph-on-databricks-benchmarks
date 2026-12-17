@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -223,8 +224,7 @@ public class GraphBenchOntopBridge {
     private static String errorChain(Throwable t) {
         StringBuilder sb = new StringBuilder();
         Throwable cur = t;
-        int depth = 0;
-        while (cur != null && depth++ < 4) {
+        while (cur != null) {
             if (sb.length() > 0) sb.append(" <- ");
             sb.append(cur.getClass().getSimpleName()).append(": ").append(cur.getMessage());
             cur = cur.getCause();
@@ -315,6 +315,7 @@ public class GraphBenchOntopBridge {
                                 + ",\"sql\":" + jsonStr(sql)
                                 + ",\"rows\":" + rowsJson + "}");
                     } catch (Throwable t) {
+                        t.printStackTrace(System.err);
                         realOut.println(PREFIX + "{\"status\":" + jsonStr(classifyError(t, inReformulate))
                                 + ",\"error\":" + jsonStr(errorChain(t)) + "}");
                     }
@@ -355,9 +356,26 @@ def _download(url: str, dst: Path) -> None:
     os.replace(tmp, dst)
 
 
+def _ontop_base_dir() -> Path:
+    env_dir = os.environ.get("GRAPHBENCH_ONTOP_DIR")
+    if env_dir:
+        return Path(env_dir)
+    parent = Path(os.environ.get("GRAPHBENCH_DATA_DIR") or tempfile.gettempdir())
+    uid = os.geteuid() if hasattr(os, "geteuid") else 0
+    candidate = parent / f"graphbench_ontop_u{uid}"
+    try:
+        candidate.mkdir(parents=True, exist_ok=True)
+        probe = candidate / ".write_test"
+        probe.write_text("ok")
+        probe.unlink()
+        return candidate
+    except OSError:
+        return Path(tempfile.mkdtemp(prefix="graphbench_ontop_"))
+
+
 def ensure_ontop() -> tuple[Path, str, Path]:
     """Download Ontop 5.5.0 CLI + Databricks JDBC 2.7.3 and compile the bridge & JDBC shim once."""
-    base = Path(os.environ.get("GRAPHBENCH_ONTOP_DIR", "/tmp/graphbench/ontop"))
+    base = _ontop_base_dir()
     ontop_home = base / f"ontop-{ONTOP_VERSION}"
     jdbc_path = base / f"databricks-jdbc-{JDBC_VERSION}.jar"
     lock_done = ontop_home / ".ready"
@@ -408,6 +426,25 @@ def render_obda(nodes_table: str, edges_table: str) -> str:
             .replace("{EDGES_TABLE}", _quote_sql_table(edges_table)))
 
 
+def resolve_table_names(catalog: str, schema: str, dataset: str) -> tuple[str, str]:
+    """List tables in catalog.schema and confirm the exact Delta tables for dataset without guessing."""
+    w = warehouse.workspace_client()
+    existing = {t.name for t in w.tables.list(catalog_name=catalog, schema_name=schema)}
+    env_prefix = os.environ.get("GRAPHBENCH_TABLE_PREFIX")
+    candidates = [env_prefix] if env_prefix is not None else ["spark_", ""]
+    for pref in candidates:
+        nt_short = f"{pref}nodes_{dataset}"
+        et_short = f"{pref}edges_{dataset}"
+        if nt_short in existing and et_short in existing:
+            return f"{catalog}.{schema}.{nt_short}", f"{catalog}.{schema}.{et_short}"
+    nt, et = table_names(catalog, schema, dataset)
+    raise RuntimeError(
+        f"Missing Delta tables for dataset={dataset!r} in {catalog}.{schema} "
+        f"(checked prefix={candidates!r}, expected {nt} and {et}; "
+        f"available node/edge tables={sorted(n for n in existing if 'nodes_' in n or 'edges_' in n)})"
+    )
+
+
 class OntopWarehouse(Adapter):
     name = "ontop_warehouse"
     product = "Ontop"
@@ -426,7 +463,8 @@ class OntopWarehouse(Adapter):
     def __init__(self):
         self._proc: subprocess.Popen[str] | None = None
         self._tmpdir: tempfile.TemporaryDirectory[str] | None = None
-        self._stderr_tail: list[str] = []
+        self._stderr_lines: list[str] = []
+        self._stderr_thread: threading.Thread | None = None
 
     def version(self) -> str:
         return ONTOP_VERSION
@@ -438,7 +476,8 @@ class OntopWarehouse(Adapter):
         _, cp, jdbc_path = ensure_ontop()
         java_bin, _ = _java_tools()
         catalog, schema = warehouse.catalog_schema()
-        nodes_t, edges_t = table_names(catalog, schema, dataset)
+        nodes_t, edges_t = resolve_table_names(catalog, schema, dataset)
+        print(f"[ontop_warehouse] confirmed tables for {dataset}: nodes={nodes_t}, edges={edges_t}", flush=True)
         w = warehouse.workspace_client()
         host = w.config.host.replace("https://", "").rstrip("/")
         wid = warehouse.warehouse_id()
@@ -475,6 +514,7 @@ class OntopWarehouse(Adapter):
             str(props_path), str(obda_path),
         ]
         t0 = time.perf_counter()
+        self._stderr_lines = []
         self._proc = subprocess.Popen(
             cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True, bufsize=1,
@@ -483,14 +523,22 @@ class OntopWarehouse(Adapter):
         def _drain_err():
             assert self._proc and self._proc.stderr
             for ln in self._proc.stderr:
-                self._stderr_tail.append(ln.rstrip())
-                del self._stderr_tail[:-80]
+                text = ln.rstrip("\r\n")
+                self._stderr_lines.append(text)
+                sys.stdout.write(f"[ontop-bridge] {text}\n")
+            sys.stdout.flush()
 
-        threading.Thread(target=_drain_err, daemon=True).start()
+        self._stderr_thread = threading.Thread(target=_drain_err, daemon=True)
+        self._stderr_thread.start()
         ready_line = self._read_bridge_json()
         info = json.loads(ready_line)
         if not info.get("ready"):
-            raise RuntimeError(f"Ontop startup failed: {info.get('error')}")
+            if self._stderr_thread:
+                self._stderr_thread.join(timeout=2)
+            sys.stdout.flush()
+            err_msg = info.get("error") or ""
+            full_err = "\n".join(self._stderr_lines)
+            raise RuntimeError(f"Ontop startup failed: {err_msg}\n--- bridge stderr ---\n{full_err}")
         return {"load_ms": self.now_ms(t0), "ontop_init_ms": info.get("setup_ms")}
 
     def _read_bridge_json(self) -> str:
@@ -500,13 +548,18 @@ class OntopWarehouse(Adapter):
             ln = self._proc.stdout.readline()
             if not ln:
                 rc = self._proc.wait()
+                if self._stderr_thread:
+                    self._stderr_thread.join(timeout=2)
+                sys.stdout.flush()
+                full_err = "\n".join(self._stderr_lines)
                 raise RuntimeError(
-                    f"Ontop bridge exited unexpectedly (rc={rc}): " + " | ".join(self._stderr_tail[-10:])
+                    f"Ontop bridge exited unexpectedly (rc={rc}):\n{full_err}"
                 )
             if ln.startswith(prefix):
                 return ln[len(prefix):]
-            self._stderr_tail.append(ln.rstrip())
-            del self._stderr_tail[:-30]
+            text = ln.rstrip("\r\n")
+            self._stderr_lines.append(text)
+            sys.stdout.write(f"[ontop-bridge] {text}\n")
 
     def run(self, query: dict) -> RunResult:
         if self._proc is None or self._proc.poll() is not None:
@@ -521,10 +574,13 @@ class OntopWarehouse(Adapter):
         e2e_ms = self.now_ms(t0)
         st = resp.get("status")
         if st == "unsupported":
+            sys.stdout.flush()
             raise Unsupported(resp.get("error", "unsupported SPARQL construct"))
         if st == "translate_error":
+            sys.stdout.flush()
             raise TranslateError(resp.get("error", "SPARQL translation failed"))
         if st != "ok":
+            sys.stdout.flush()
             raise RuntimeError(resp.get("error", "Ontop query execution failed"))
         sql = resp.get("sql", "")
         extra = {
@@ -550,6 +606,10 @@ class OntopWarehouse(Adapter):
             except Exception:
                 self._proc.kill()
             self._proc = None
+        if self._stderr_thread is not None:
+            self._stderr_thread.join(timeout=2)
+            self._stderr_thread = None
+        sys.stdout.flush()
         if self._tmpdir is not None:
             self._tmpdir.cleanup()
             self._tmpdir = None

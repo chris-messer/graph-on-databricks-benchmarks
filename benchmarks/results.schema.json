@@ -56,6 +56,7 @@
     },
     "track": {"enum": ["query", "analysis", "sparql"], "description": "query: the Cypher query spec (benchmarks/spec.yaml); analysis: graph algorithms (benchmarks/analysis_spec.yaml); sparql: SPARQL 1.1 equivalent track (benchmarks/spec.yaml)."},
     "query_language": {"enum": ["cypher", "sparql", null], "description": "Query language executed for this row (cypher for query track, sparql for sparql track)."},
+    "result_from_cache": {"type": ["boolean", "null"], "description": "Whether a SQL warehouse result cache hit occurred (false when result cache is disabled)."},
     "correctness_basis": {"enum": ["expected_answers", "expected_sparql", "prograph_cross_check", "networkx_reference", "spark_sql_crosscheck", "size_invariant", "unverified", null],
                           "description": "What the answer was checked against: expected_answers (reference answers, query track), expected_sparql (SPARQL expected answers / derived projection for approximate queries), prograph_cross_check (prograph's warehouse result where no reference exists), networkx_reference (a separate NetworkX run of the same algorithm code, analysis track), spark_sql_crosscheck (an independent Spark SQL computation or shortest-path certificate, analysis track), size_invariant (q5 only: its answer is the same 385 rows at every size by construction, so it is compared with the reference answer from smaller sizes), unverified."},
     "reported_status": {"enum": ["ok", "unsupported", "translate_error", "error", "timeout", "oom", "skipped", "not_run_oom", "harness_limited"],

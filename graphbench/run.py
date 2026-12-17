@@ -126,6 +126,8 @@ def run_pair(engine: str, dataset: str, query_ids: list[str], runs: int, out: Pa
     ctx = dict(run_id=run_id, spec_version=s["spec_version"], engine=engine, engine_version=version,
                dataset=dataset, scale=load_scale(dataset), compute=comp, client=client,
                track=adapter.track, query_language=adapter.query_language)
+    if adapter.track == "sparql":
+        ctx["result_from_cache"] = False
 
     def query_row(q, **kw):
         return results.base_row(**ctx, query_id=q["id"], query_category=q.get("category"),
@@ -178,16 +180,22 @@ def run_pair(engine: str, dataset: str, query_ids: list[str], runs: int, out: Pa
             try:
                 res = adapter.run(q)
             except Unsupported as e:
+                print(f"[{engine} {dataset} {q['id']} run {i}] UNSUPPORTED: {e}", flush=True)
                 q_rows.append(query_row(q, run_index=i, run_kind=kind, status="unsupported", error=str(e)))
                 break
             except TranslateError as e:
-                q_rows.append(query_row(q, run_index=i, run_kind=kind, status="translate_error", error=str(e)[:2000]))
+                err_txt = str(e) if adapter.track == "sparql" else str(e)[:2000]
+                print(f"[{engine} {dataset} {q['id']} run {i}] TRANSLATE_ERROR: {e}", flush=True)
+                q_rows.append(query_row(q, run_index=i, run_kind=kind, status="translate_error", error=err_txt))
                 break
             except BaseException as e:  # noqa: BLE001 - every failure is recorded
                 if isinstance(e, KeyboardInterrupt):
                     raise
+                raw_err = f"{type(e).__name__}: {e}"
+                print(f"[{engine} {dataset} {q['id']} run {i}] ERROR: {raw_err}", flush=True)
+                err_txt = raw_err if adapter.track == "sparql" else raw_err[:2000]
                 q_rows.append(query_row(q, run_index=i, run_kind=kind, status=_classify(e),
-                                        error=f"{type(e).__name__}: {e}"[:2000],
+                                        error=err_txt,
                                         e2e_ms=round((time.time() - w0) * 1000, 1)))
                 break
             finally:
@@ -204,7 +212,8 @@ def run_pair(engine: str, dataset: str, query_ids: list[str], runs: int, out: Pa
             row = query_row(q, run_index=i, run_kind=kind, status="ok", rows=len(sigs),
                             result_hash=normalize.result_hash(sigs), correct=correct,
                             correctness_flag=flag,
-                            correctness_basis=("expected_sparql" if adapter.query_language == "sparql" and correct is not None
+                            correctness_basis=("prograph_cross_check" if oracle and correct is not None
+                                               else "expected_sparql" if adapter.query_language == "sparql" and correct is not None
                                                else None),
                             correctness_detail=detail,
                             engine_ms=res.engine_ms, e2e_ms=round(res.e2e_ms, 3), translate_ms=res.translate_ms,
@@ -241,7 +250,8 @@ def run_pair(engine: str, dataset: str, query_ids: list[str], runs: int, out: Pa
             from . import warehouse
 
             client_app = getattr(adapter, "client_application", None) or "SQL Connector for Python"
-            server = warehouse.server_times([r["_window"] for r in timed], client_app_substr=client_app)
+            wait_s = 45.0 if getattr(adapter, "track", None) == "sparql" else 150.0
+            server = warehouse.server_times([r["_window"] for r in timed], wait_s=wait_s, client_app_substr=client_app)
         except Exception as e:
             server = [None] * len(timed)
             print(f"WARN: could not read warehouse query history: {e}", flush=True)
@@ -250,6 +260,10 @@ def run_pair(engine: str, dataset: str, query_ids: list[str], runs: int, out: Pa
             if st:
                 r["engine_ms"] = st["total_time_ms"]
                 r["metrics"]["server"] = st
+                if r.get("track") == "sparql":
+                    r["result_from_cache"] = bool(st.get("result_from_cache", False))
+            elif r.get("track") == "sparql":
+                print(f"WARN: missing warehouse query history match for {r.get('dataset')}/{r.get('query_id')} run {r.get('run_index')}", flush=True)
         results.append(out, deferred)
 
 
