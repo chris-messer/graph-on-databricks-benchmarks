@@ -6,7 +6,7 @@ Benchmarks of graph workloads on Databricks, on one seeded supply-chain graph at
 
 | Track | What it tests | Tools | Headline answer |
 |---|---|---|---|
-| **Retrieval** | Answering 7 Cypher queries over graph data in Delta tables | [Relate](https://github.com/relatedb/relate), [NetworkX](https://networkx.org) (in a Databricks App); [gsql2rsql](https://github.com/graphlagoon/gsql2rsql), [prograph](https://pypi.org/project/prograph/) (on a SQL warehouse) | In-app engines answer in milliseconds but stop at 4M to 5M nodes (app or build memory). The SQL translators ran every size to 15M at 0.4 to 130 s per query. Only gsql2rsql returned a wrong answer. |
+| **Retrieval** | Answering 7 Cypher queries (plus equivalent SPARQL 1.1 queries) over graph data in Delta tables | [Relate](https://github.com/relatedb/relate), [NetworkX](https://networkx.org) (in a Databricks App); [gsql2rsql](https://github.com/graphlagoon/gsql2rsql), [prograph](https://pypi.org/project/prograph/), [Ontop](https://ontop-vkg.org) (on a SQL warehouse) | In-app engines answer in milliseconds but stop at 4M to 5M nodes (app or build memory). On a Small SQL warehouse, the Cypher and SPARQL translators ran to 15M at 0.4 to 130 s per query: `gsql2rsql` is fastest on paths but returns a wrong `q5` and fails to translate `q2`, `prograph` covers all 7 Cypher queries, and Ontop answers `q1–q4` and `q6–q7` accurately to 15M (`q5` unsupported). |
 | **Analysis** | Whole-graph algorithms: PageRank, connected components, Louvain, BFS shortest paths, triangle count, clustering coefficient | NetworkX (in a Databricks App); nodeweave (on serverless Spark) | NetworkX is fastest on components and BFS but stops at 5M. nodeweave ran all six algorithms at 15M. The two engines agree wherever both ran. |
 
 **How answers were judged.**
@@ -29,7 +29,7 @@ Benchmarks of graph workloads on Databricks, on one seeded supply-chain graph at
 
 ### 1.1 The two tracks
 
-- **Retrieval**: answering graph questions (7 Cypher queries, [`benchmarks/spec.yaml`](benchmarks/spec.yaml)) over graph data stored in Delta tables.
+- **Retrieval**: answering graph questions (7 Cypher queries, [`benchmarks/spec.yaml`](benchmarks/spec.yaml), plus an equivalent SPARQL 1.1 track described in [`docs/sparql-track.md`](docs/sparql-track.md)) over graph data stored in Delta tables.
 - **Analysis**: whole-graph algorithms (PageRank, connected components, Louvain, BFS shortest paths, triangle count, clustering coefficient; [`benchmarks/analysis_spec.yaml`](benchmarks/analysis_spec.yaml)).
 
 ### 1.2 Tools
@@ -40,7 +40,10 @@ Benchmarks of graph workloads on Databricks, on one seeded supply-chain graph at
 | [NetworkX](https://networkx.org) 3.3 | Python graph library; each retrieval query is hand-written Python, not Cypher | Retrieval and analysis | Databricks App: MEDIUM, LARGE, XLARGE | 100k to 5M |
 | [gsql2rsql](https://github.com/graphlagoon/gsql2rsql) 0.12.2 | Translates openCypher to Databricks SQL (recursive CTEs) | Retrieval | Serverless SQL warehouse: Small (Medium at 10M and 15M) | 100k to 15M |
 | [prograph](https://pypi.org/project/prograph/) 1.5.0 | Translates Cypher to SQL through a YAML mapping of tables to labels | Retrieval | Serverless SQL warehouse: Small (Medium at 10M and 15M) | 100k to 15M |
+| [Ontop](https://ontop-vkg.org) 5.5.0 | Translates SPARQL 1.1 to Databricks SQL over OBDA mappings (`q5` unbounded path unsupported) | Retrieval (SPARQL 1.1) | Serverless SQL warehouse: Small (`PRO`, result cache off) | 100k to 15M |
 | nodeweave 0.5.0 | Proprietary Databricks library: pure-Python, GraphFrames-style graph algorithms on Spark DataFrames (22 algorithms) | Analysis | Serverless Spark job | 100k to 15M |
+
+`Sparqlify 0.9.8` and `D2RQ 0.8.1` were also evaluated for the SPARQL track and excluded because neither runs on Databricks serverless SQL warehouses; see [`docs/sparql-track.md`](docs/sparql-track.md#excluded-engines-sparqlify-098-and-d2rq-081) for what was tested and observed.
 
 **App sizes** are Databricks App compute sizes. Measured memory limits: MEDIUM 8 GB, LARGE 12 GB (not 16), XLARGE 48 GB.
 
@@ -49,7 +52,7 @@ Benchmarks of graph workloads on Databricks, on one seeded supply-chain graph at
 | Tool | Not in the other track because |
 |---|---|
 | Relate | It has no algorithm library. |
-| gsql2rsql, prograph | They are query translators, not algorithm frameworks. |
+| gsql2rsql, prograph, Ontop | They are query translators, not algorithm frameworks. |
 | nodeweave | It has no Cypher or other retrieval language. |
 | NetworkX | In both tracks, because it does both. |
 
@@ -84,6 +87,8 @@ An answer can only be "wrong" against an answer that is assumed right. This sect
 | 5M | None (the `.rl` build ran out of memory) | NetworkX's answers are compared with prograph's (6 queries agree). This is two engines agreeing, not a reference. |
 | 7M to 15M | None | gsql2rsql and prograph return the same answer for q1, q3, q4, q6 and q7. q2 has prograph only (unverified). |
 | All sizes, q5 | q5 follows only `MADE_AT` edges, which never cross clusters | Its answer is the same 385 rows at every size (same hash from 100k to 15M). This judges q5 above 4M. |
+
+- **SPARQL 1.1 reference (`expected_sparql.json`).** Built by [`scripts/build_sparql_expected.py`](scripts/build_sparql_expected.py) using `pyoxigraph` `0.5.14` on the Parquet node/edge datasets and verified against `rdflib` `7.6.0` where feasible (`q2` and `q3` were verified only by `pyoxigraph`, because unindexed pure-Python BGP joins in `rdflib` timed out). For `q1–q4` and `q6–q7`, `expected_sparql.json` matches `expected.json` identically; `q5` uses an `approximate` 45-node reachability set ([`benchmarks/expected_sparql_q5.json`](benchmarks/expected_sparql_q5.json)). Above `4M`, Ontop matches `prograph`'s answer hash on all `6` supported queries (`66/66` agreement from `100k` to `15M`).
 
 ### 2.3 Analysis: reference per algorithm
 
@@ -140,7 +145,7 @@ Every table in this README and in [`results/SUMMARY.md`](results/SUMMARY.md) use
 ### 3.1 Answer
 
 - In-app engines answer local queries in milliseconds, against 0.4 s or more on a warehouse, but stop at 4M (Relate) to 5M (NetworkX) nodes.
-- The SQL translators ran every size to 15M on a Small warehouse with no failures.
+- **The Cypher SQL translators** ran every size to 15M on a Small warehouse with no failures; on the **SPARQL 1.1 track**, Ontop completed all 11 sizes to 15M on the 6 supported queries (`q5` unsupported; see [3.6](#36-sparql-11-track-ontop_warehouse)).
 - prograph was correct everywhere it could be checked but is slow on path queries. gsql2rsql is fast but returns a wrong answer for unbounded paths and cannot translate one query.
 
 ### 3.2 Head-to-head table
@@ -196,6 +201,31 @@ Every query at every size and app or warehouse size: [`results/SUMMARY.md`](resu
 | prograph | No limit reached. Path queries are slow. |
 
 Known issues and the memory model per tool: [docs/details.md](docs/details.md#known-issues-by-tool).
+
+### 3.6 SPARQL 1.1 track (`ontop_warehouse`)
+
+Ontop `5.5.0` ran across all **11 dataset sizes (`100k` to `15M`)** on the same **`Small` PRO serverless SQL warehouse** (`serverless=true`, `channel=CHANNEL_NAME_CURRENT`, `min_clusters=1`, `max_clusters=1`) with `SET use_cached_result = false` enforced on every JDBC connection (`result_from_cache=false`, 4 runs per supported query; 286 rows exported in [`results/runs/sparql-scale.jsonl`](results/runs/sparql-scale.jsonl)). `Sparqlify 0.9.8` and `D2RQ 0.8.1` are excluded because neither runs on serverless (see [`docs/sparql-track.md`](docs/sparql-track.md#excluded-engines-sparqlify-098-and-d2rq-081) for details).
+
+- **Completion & `q5` limitation:** Ontop completed every size from `100k` to `15M` for `q1–q4` and `q6–q7` with zero errors or timeouts and matched `prograph`'s answer hash on all 66 `(dataset, query)` pairs. Ontop `5.5.0` has no unbounded property-path support (`OntopUnsupportedInputQueryException`), so `q5_vlp_unbounded` is recorded as `unsupported` at every size (`100k`–`15M`). Because unbounded multi-hop path enumeration is rarely needed in practical graph retrieval (and SPARQL 1.1 property paths only return reachability sets rather than path lengths), this limitation may not matter in practice.
+- **Mixed speed vs `gsql2rsql` (15M, `Small` warehouse):** Ontop answers `q2` (`3.08 s`) where `gsql2rsql` fails with a `translate_error`; `gsql2rsql` is faster at `15M` on `q3` (`4.07 s` vs `14.00 s`), `q4` (`3.73 s` vs `8.24 s`), and `q7` (`1.89 s` vs `2.80 s`), and also faster on `q5` (`7.01 s`) though returning a wrong answer (`42` of `385` rows); the two are about even on `q1` (`2.85 s` vs `2.80 s`) and `q6` (`1.67 s` vs `1.75 s`). Ontop outperforms `prograph` by `3x`–`15x` on `q1`, `q2`, and `q4` at `15M`.
+- **Agentic context (hypothesis, not a measured result):** The claim that Ontop will likely win in an agentic context—where an agent writes SPARQL against a formal ontology rather than Cypher over property schemas—is an untested **hypothesis**, not a measured result of this benchmark.
+
+**Median end-to-end runtime at `15M` (`Small` PRO serverless warehouse, `result_from_cache=false`):** values show `warm median (all-run median)`; full per-size tables (`100k` to `15M`) are in [`results/SUMMARY.md`](results/SUMMARY.md#sparql-track), [`docs/sparql-track.md`](docs/sparql-track.md#full-serverless-scale-ladder-100k-to-15m-small-warehouse), and [`results/runs/sparql-scale.jsonl`](results/runs/sparql-scale.jsonl).
+
+| Query | `ontop_warehouse` (SPARQL, 4 runs) | `gsql2rsql_warehouse` (Cypher, 2 runs) | `prograph_warehouse` (Cypher, 2 runs) | Answer hash match (`ontop` vs `prograph`) |
+|---|---|---|---|---|
+| `q1_one_hop` | 2,849 ms (2,855 ms) | 2,801 ms (3,207 ms) | 8,623 ms (8,720 ms) | exact match |
+| `q2_topk_then_match` | 3,083 ms (3,085 ms) | translate error | 11.66 s (11.57 s) | exact match |
+| `q3_three_hop` | 14.00 s (14.13 s) | 4,067 ms (3,985 ms) | 7,404 ms (7,580 ms) | exact match |
+| `q4_vlp_bounded` | 8,236 ms (8,449 ms) | 3,733 ms (4,313 ms) | 129.08 s (127.81 s) | exact match |
+| `q5_vlp_unbounded` | unsupported | 7,011 ms (6,935 ms) **wrong (42/385)** | 72.62 s (73.62 s) | – |
+| `q6_point_two_hop` | 1,671 ms (1,680 ms) | 1,747 ms (1,734 ms) | 1,984 ms (1,981 ms) | exact match |
+| `q7_single_sourced_critical` | 2,799 ms (2,835 ms) | 1,891 ms (1,930 ms) | 1,687 ms (1,760 ms) | exact match |
+
+**Query plan findings (single capture at `15M`, not repeated runs):** captured in [`results/sparql_plan_compare_s15m.json`](results/sparql_plan_compare_s15m.json) via [`jobs/sparql_plan_compare.py`](jobs/sparql_plan_compare.py).
+- **`q3_three_hop` disk spill (`11.7 GB`):** Ontop emits `SELECT DISTINCT` over the 4-node join before `ORDER BY ... LIMIT 300`, forcing Photon into a 13-node `PhotonGroupingAgg` across the intermediate join that spills `11,724.8 MB` (`23.3 s` warehouse time), whereas `gsql2rsql` (`8.3 s`) and `prograph` (`15.1 s`) stream straight into `PhotonTopK(300)` with `0` hash aggregates and `0 MB` spill.
+- **`q4_vlp_bounded` recursion vs union:** `gsql2rsql` compiles bounded VLP into a `WITH RECURSIVE` (`UnionLoop`) CTE (`2` scans, `6` shuffles, `6.1M` rows read, `10.0 MB` shuffled, `0 MB` spill, `6.8 s`), whereas Ontop expands 1–4 hop paths into a `UNION ALL` tree (`100` scans, `113` shuffles, `418.4M` rows read, `4,600.9 MB` shuffled, `0 MB` spill, `7.8 s`), still far faster than `prograph`'s unpruned union (`392` scans, `583` shuffles, `34.3 GB` shuffled, `78.5 GB` disk spill, `263.8 s`).
+- **`q1`, `q2`, `q6`, `q7`:** Ontop projects narrow ID columns rather than full node structs (`169.7 MB` shuffled on `q1` vs `521.5 MB` for `gsql2rsql` and `1,309.8 MB` for `prograph`; `329.7 MB` shuffled and `0` nested-loop joins on `q2` vs `2,080.7 MB` and `4` NLJs for `prograph`). Full per-query plans and metrics are in [`docs/sparql-track.md`](docs/sparql-track.md#query-plan--profile-comparison-at-15m-s15m-small-warehouse).
 
 ## 4. Analysis results
 
@@ -255,6 +285,7 @@ Largest graph where every setup and query row is ok, per Databricks App size. St
 
 Outside the apps:
 - **gsql2rsql and prograph** (Small SQL warehouse) and **nodeweave** (serverless Spark) had no failure up to 15M, the largest size tried.
+- **Ontop** (Small SQL warehouse, SPARQL 1.1) completed all 11 sizes up to 15M on `q1–q4` and `q6–q7`, with `q5` unsupported at every size.
 - **Relate** was never tried past 4M, because its `.rl` file could not be built at 5M on serverless.
 
 ![Largest graph per app size](images/app-size-ceiling.png)
@@ -271,6 +302,9 @@ Outside the apps:
 | Single-run timing | App and warehouse medians come from 1 to 3 warm runs in one session. nodeweave is one cold run per algorithm. Run-to-run noise was not measured. |
 | Shared serverless warehouses | Warehouse times depend on serverless capacity that the benchmark does not control, though one client sent one query at a time to a one-cluster warehouse. One sign of noise: at 10M, gsql2rsql's q3 took 4.9 s on Medium and 3.3 s on Small. |
 | Different clients | App times are measured inside the app process. Warehouse times are measured from a serverless job in the same workspace, so they include the network round trip. |
+| Differing sample sizes | Ontop ran `4` timed runs (`1` cold + `3` warm) per query at every size (`100k–15M`); `gsql2rsql` and `prograph` ran `4` at `100k–400k`, `3` at `1M`, and `2` (`1` cold + `1` warm) at `1.5M–15M`. |
+| SPARQL reference checks | `expected_sparql.json` references were built from `pyoxigraph` and verified against `rdflib` where feasible; `q2` and `q3` were verified only by `pyoxigraph` (unindexed `rdflib` BGP joins timed out). |
+| Single-capture plans | The `15M` query plan and profile comparison ([`results/sparql_plan_compare_s15m.json`](results/sparql_plan_compare_s15m.json)) is a single capture at `15M`, not repeated runs. |
 
 ## 7. How it was run
 
@@ -283,14 +317,14 @@ Everything ran in Databricks:
 | Retrieval and analysis in apps | Three runner apps (MEDIUM, LARGE, XLARGE) | Loaded those files and ran Relate and NetworkX. An orchestration job started them through trigger files, because jobs cannot call app APIs. |
 | Warehouse engines | Serverless job and SQL warehouses | Ran gsql2rsql and prograph (Cypher), plus Ontop on the SPARQL 1.1 track ([docs/sparql-track.md](docs/sparql-track.md)). |
 | nodeweave | Separate serverless Spark job, not in this repo | Ran nodeweave. |
-| Export | [`scripts/export_final_results.py`](scripts/export_final_results.py) | Every result row went to Delta; the script scrubbed and exported them to `results/runs/`. Every table and chart here is generated from those files. |
+| Export | [`scripts/export_final_results.py`](scripts/export_final_results.py), [`scripts/export_sparql_results.py`](scripts/export_sparql_results.py) | Every result row went to Delta; the scripts scrubbed and exported them to `results/runs/`. Every table and chart here is generated from those files. |
 
 ```mermaid
 flowchart LR
   G["Generate job"] --> D[("Delta tables")]
   D --> B["Build job"] --> V[("Volume: Parquet, .rl, reference answers")]
   V --> A["Runner apps<br/>Relate, NetworkX"]
-  D --> W["Warehouse job<br/>gsql2rsql, prograph"]
+  D --> W["Warehouse jobs<br/>gsql2rsql, prograph, Ontop"]
   D --> N["nodeweave job"]
   A --> R[("Delta results")]
   W --> R
