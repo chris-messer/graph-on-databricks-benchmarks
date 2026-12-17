@@ -98,7 +98,8 @@ def current_user_id() -> int:
 
 
 def server_times(windows: list[tuple[float, float]], expected_min: int | None = None,
-                 wait_s: float = 90.0, user_id: int | None = None) -> list[dict | None]:
+                 wait_s: float = 90.0, user_id: int | None = None,
+                 client_app_substr: str = "SQL Connector for Python") -> list[dict | None]:
     """Server-side time for each client-side run window, from query history.
 
     Each window is (start_epoch_s, end_epoch_s) of one run; runs are sequential. Every statement issued by
@@ -130,8 +131,8 @@ def server_times(windows: list[tuple[float, float]], expected_min: int | None = 
         # excluded, and the adapters disable the result cache, so cache hits are never theirs.
         finished = [q for q in found if q.metrics is not None and q.metrics.total_time_ms is not None
                     and getattr(q.status, "value", str(q.status)) in ("FINISHED", "FAILED", "CANCELED")
-                    and "SQL Connector for Python" in (getattr(q, "client_application", None)
-                                                       or "SQL Connector for Python")
+                    and client_app_substr in (getattr(q, "client_application", None)
+                                              or "SQL Connector for Python")
                     and not q.metrics.result_from_cache]
         if len(finished) >= expected_min or time.time() > deadline:
             break

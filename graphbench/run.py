@@ -34,8 +34,39 @@ def default_run_id() -> str:
     return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + tag
 
 
-def load_expected(dataset: str) -> dict:
-    """Reference answers; where a size has none, prograph's warehouse results (entries carry "oracle")."""
+def derive_sparql_expected(cypher_expected: dict) -> dict:
+    """Derive SPARQL expected entries from Cypher expected.json for approximate queries."""
+    s = spec.load()
+    out = {}
+    for q in s["queries"]:
+        qid = q["id"]
+        src = cypher_expected.get(qid)
+        if not src:
+            continue
+        if q.get("language_expressibility") == "approximate" and src.get("signatures") is not None:
+            unique_nodes = sorted({(row[0],) for row in src["signatures"]})
+            out[qid] = {
+                "engine": f"{src.get('engine')}+sparql_projection",
+                "derived_from": f"expected.json#queries.{qid}",
+                "rows": len(unique_nodes),
+                "hash": normalize.result_hash(unique_nodes),
+                "signatures": [list(t) for t in unique_nodes],
+            }
+        else:
+            out[qid] = src
+    return out
+
+
+def load_expected(dataset: str, query_language: str = "cypher") -> dict:
+    """Reference answers; SPARQL loads expected_sparql.json (or derives from expected.json)."""
+    if query_language == "sparql":
+        try:
+            datasets.ensure_local(dataset, ("expected_sparql.json",))
+            return json.loads((datasets.dataset_dir(dataset) / "expected_sparql.json").read_text()).get("queries", {})
+        except Exception:
+            pass
+        base = load_expected(dataset, "cypher")
+        return derive_sparql_expected(base) if base else {}
     for name in ("expected.json", "expected_prograph.json"):
         try:
             datasets.ensure_local(dataset, (name,))
@@ -93,7 +124,8 @@ def run_pair(engine: str, dataset: str, query_ids: list[str], runs: int, out: Pa
     else:
         setup_error = None
     ctx = dict(run_id=run_id, spec_version=s["spec_version"], engine=engine, engine_version=version,
-               dataset=dataset, scale=load_scale(dataset), compute=comp, client=client)
+               dataset=dataset, scale=load_scale(dataset), compute=comp, client=client,
+               track=adapter.track, query_language=adapter.query_language)
 
     def query_row(q, **kw):
         return results.base_row(**ctx, query_id=q["id"], query_category=q.get("category"),
@@ -127,7 +159,7 @@ def run_pair(engine: str, dataset: str, query_ids: list[str], runs: int, out: Pa
         results.append(out, [query_row(q, status=status, error=f"setup failed: {setup_error}") for q in queries])
         return
 
-    expected = load_expected(dataset)
+    expected = load_expected(dataset, query_language=adapter.query_language)
     deferred: list[dict] = []
     windows: list[tuple[float, float]] = []
     for q in queries:
@@ -135,6 +167,7 @@ def run_pair(engine: str, dataset: str, query_ids: list[str], runs: int, out: Pa
         if not ok:
             results.append(out, [query_row(q, status="unsupported", error=reason)])
             continue
+        q_key = (q.get("sparql_key") or q["key"]) if adapter.query_language == "sparql" else q["key"]
         q_rows = []
         for i in range(runs):
             kind = "cold" if i == 0 else "warm"
@@ -161,7 +194,7 @@ def run_pair(engine: str, dataset: str, query_ids: list[str], runs: int, out: Pa
                 if use_alarm and not adapter.deferred_engine_time:
                     signal.alarm(0)
             w1 = time.time()
-            sigs = normalize.signatures(res.rows, q["key"])
+            sigs = normalize.signatures(res.rows, q_key)
             correct, detail = normalize.compare(sigs, expected.get(q["id"]))
             flag = _flag("ok", correct)
             oracle = (expected.get(q["id"]) or {}).get("oracle")
@@ -170,7 +203,10 @@ def run_pair(engine: str, dataset: str, query_ids: list[str], runs: int, out: Pa
                 detail = {**detail, "checked_against": oracle}
             row = query_row(q, run_index=i, run_kind=kind, status="ok", rows=len(sigs),
                             result_hash=normalize.result_hash(sigs), correct=correct,
-                            correctness_flag=flag, correctness_detail=detail,
+                            correctness_flag=flag,
+                            correctness_basis=("expected_sparql" if adapter.query_language == "sparql" and correct is not None
+                                               else None),
+                            correctness_detail=detail,
                             engine_ms=res.engine_ms, e2e_ms=round(res.e2e_ms, 3), translate_ms=res.translate_ms,
                             metrics=res.extra or None,
                             peak_rss_mb=compute.peak_rss_mb() if adapter.in_process else None,
@@ -204,7 +240,8 @@ def run_pair(engine: str, dataset: str, query_ids: list[str], runs: int, out: Pa
         try:
             from . import warehouse
 
-            server = warehouse.server_times([r["_window"] for r in timed])
+            client_app = getattr(adapter, "client_application", None) or "SQL Connector for Python"
+            server = warehouse.server_times([r["_window"] for r in timed], client_app_substr=client_app)
         except Exception as e:
             server = [None] * len(timed)
             print(f"WARN: could not read warehouse query history: {e}", flush=True)
@@ -294,13 +331,14 @@ def run_isolated(engine: str, dataset: str, query_ids: list[str], runs: int, out
         try:
             a = adapters.get(engine)
             ctx = dict(engine_version=a.version(), compute=a.compute(), known=a.known_issues,
-                       reload=a.supports_reload)
+                       reload=a.supports_reload, track=a.track, query_language=a.query_language)
         except Exception:
-            ctx = dict(engine_version=None, compute=None, known={}, reload=False)
+            ctx = dict(engine_version=None, compute=None, known={}, reload=False,
+                       track="query", query_language="cypher")
         common = dict(run_id=run_id, spec_version=s["spec_version"], engine=engine, dataset=dataset,
                       scale=load_scale(dataset), engine_version=ctx["engine_version"], compute=ctx["compute"],
-                      client=compute.local_descriptor(), status=missing_status, error=why,
-                      peak_rss_mb=round(peak, 1))
+                      client=compute.local_descriptor(), track=ctx["track"], query_language=ctx["query_language"],
+                      status=missing_status, error=why, peak_rss_mb=round(peak, 1))
         rows = []
         if ("setup", None) not in done:
             rows.append(results.base_row(**common, phase="setup"))

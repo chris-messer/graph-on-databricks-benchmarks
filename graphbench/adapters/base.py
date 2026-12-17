@@ -29,6 +29,11 @@ class Adapter:
     #: human-readable product name and version source
     product: str = ""
     license: str = ""
+    #: benchmark track ("query" for Cypher, "sparql" for SPARQL) and query language
+    track: str = "query"
+    query_language: str = "cypher"
+    #: optional query history client_application filter substring for deferred_engine_time
+    client_application: str | None = None
     #: query ids this adapter can attempt; None = all queries in the spec
     supported_queries: set[str] | None = None
     #: query id -> known caveat, copied into the results row as `known_issue`

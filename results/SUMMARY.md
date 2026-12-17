@@ -333,6 +333,30 @@ Each nodeweave summary compared with NetworkX's from the apps (largest app size 
 | `triangle_count` | agree | agree | agree | agree | agree | agree | agree | agree |
 | `clustering_coefficient` | agree | agree | agree | agree | agree | agree | agree | agree |
 
+## SPARQL track
+
+| Query | Language expressibility | Question |
+|---|---|---|
+| `q1_one_hop` | `exact` | Which supplier-part pairs are connected by a SUPPLIES relationship, returning the first 300 supplier and part nodes ordered by supplier ID then part ID? |
+| `q2_topk_then_match` | `exact` | Who are the top 10 customers by total year-to-date units ordered (ties broken by customer ID), and what are all of their product orders alongside each customer, order edge, product, and total units ordered (ordered by total units descending, limit 300)? |
+| `q3_three_hop` | `exact` | What are the first 300 four-node chains from supplier to supplied part to product to ordering customer, returning their four IDs in lexicographical order? |
+| `q4_vlp_bounded` | `exact` | Which distinct parts are reachable within 1 to 4 undirected hops of plant PLT-01 across any relationship type, sorted by part ID? |
+| `q5_vlp_unbounded` | `approximate` | Which nodes are reachable from plant PLT-01 along undirected MADE_AT paths of unbounded length, returning every simple-edge path's destination node ID and hop length (or, in SPARQL 1.1's reachable-set approximation, the distinct reachable node IDs excluding PLT-01)? |
+| `q6_point_two_hop` | `exact` | Which distinct suppliers supply parts used in product PRD-001, returning their supplier IDs sorted? |
+| `q7_single_sourced_critical` | `exact` | Which critical parts (critical = true) are supplied by exactly one supplier, returning their part IDs sorted? |
+
+### s100k (101k nodes)
+
+| Query | ontop_warehouse (Small) |
+|---|---|
+| `q1_one_hop` | 392 |
+| `q2_topk_then_match` | 653 |
+| `q3_three_hop` | 907 |
+| `q4_vlp_bounded` | 2,394 |
+| `q5_vlp_unbounded` | unsupported |
+| `q6_point_two_hop` | 596 |
+| `q7_single_sourced_critical` | 368 |
+
 ## Setup, reload and memory (in-process engines)
 
 | Engine | Dataset | Setup | Download (ms) | Open / load (ms) | Reload | Reload (ms) | Peak RSS (MB) | Memory limit (MB) |

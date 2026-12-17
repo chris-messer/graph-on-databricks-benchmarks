@@ -11,12 +11,16 @@ import re
 from collections import Counter
 
 _LEADING_ID = re.compile(r'^\s*\{\s*"id"\s*:\s*"([^"]+)"')
+_NODE_IRI_RE = re.compile(r"^<?(?:https?://[^>#\s]+)?#node/([^>\s]+)>?$")
 
 
 def entity_id(v):
     if v is None or isinstance(v, (int, float)):
         return v
     if isinstance(v, str):
+        m_iri = _NODE_IRI_RE.match(v.strip())
+        if m_iri:
+            return m_iri.group(1)
         if v.lstrip().startswith("{"):
             # gsql2rsql structs can arrive as JSON text with unescaped nested JSON; read the leading id
             m = _LEADING_ID.match(v)

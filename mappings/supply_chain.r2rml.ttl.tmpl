@@ -1,0 +1,146 @@
+@prefix rr: <http://www.w3.org/ns/r2rml#> .
+@prefix sc: <http://graphbench.databricks.com/supply-chain#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+<#NodesCore>
+  rr:logicalTable [ rr:sqlQuery "SELECT id, name FROM {NODES_TABLE}" ] ;
+  rr:subjectMap [ rr:template "http://graphbench.databricks.com/supply-chain#node/{id}" ] ;
+  rr:predicateObjectMap [ rr:predicate sc:id ; rr:objectMap [ rr:column "id" ; rr:datatype xsd:string ] ] ;
+  rr:predicateObjectMap [ rr:predicate sc:name ; rr:objectMap [ rr:column "name" ; rr:datatype xsd:string ] ] .
+
+<#NodeSupplier>
+  rr:logicalTable [ rr:sqlQuery "SELECT id, country, city, tier, risk_score, on_time_rate FROM {NODES_TABLE} WHERE label = 'Supplier'" ] ;
+  rr:subjectMap [ rr:template "http://graphbench.databricks.com/supply-chain#node/{id}" ; rr:class sc:Supplier ] ;
+  rr:predicateObjectMap [ rr:predicate sc:country ; rr:objectMap [ rr:column "country" ; rr:datatype xsd:string ] ] ;
+  rr:predicateObjectMap [ rr:predicate sc:city ; rr:objectMap [ rr:column "city" ; rr:datatype xsd:string ] ] ;
+  rr:predicateObjectMap [ rr:predicate sc:tier ; rr:objectMap [ rr:column "tier" ; rr:datatype xsd:integer ] ] ;
+  rr:predicateObjectMap [ rr:predicate sc:risk_score ; rr:objectMap [ rr:column "risk_score" ; rr:datatype xsd:double ] ] ;
+  rr:predicateObjectMap [ rr:predicate sc:on_time_rate ; rr:objectMap [ rr:column "on_time_rate" ; rr:datatype xsd:double ] ] .
+
+<#NodePart>
+  rr:logicalTable [ rr:sqlQuery "SELECT id, category, unit_cost, lead_time_days, critical FROM {NODES_TABLE} WHERE label = 'Part'" ] ;
+  rr:subjectMap [ rr:template "http://graphbench.databricks.com/supply-chain#node/{id}" ; rr:class sc:Part ] ;
+  rr:predicateObjectMap [ rr:predicate sc:category ; rr:objectMap [ rr:column "category" ; rr:datatype xsd:string ] ] ;
+  rr:predicateObjectMap [ rr:predicate sc:unit_cost ; rr:objectMap [ rr:column "unit_cost" ; rr:datatype xsd:double ] ] ;
+  rr:predicateObjectMap [ rr:predicate sc:lead_time_days ; rr:objectMap [ rr:column "lead_time_days" ; rr:datatype xsd:integer ] ] ;
+  rr:predicateObjectMap [ rr:predicate sc:critical ; rr:objectMap [ rr:column "critical" ; rr:datatype xsd:boolean ] ] .
+
+<#NodeProduct>
+  rr:logicalTable [ rr:sqlQuery "SELECT id, sku, family, list_price, launch_year FROM {NODES_TABLE} WHERE label = 'Product'" ] ;
+  rr:subjectMap [ rr:template "http://graphbench.databricks.com/supply-chain#node/{id}" ; rr:class sc:Product ] ;
+  rr:predicateObjectMap [ rr:predicate sc:sku ; rr:objectMap [ rr:column "sku" ; rr:datatype xsd:string ] ] ;
+  rr:predicateObjectMap [ rr:predicate sc:family ; rr:objectMap [ rr:column "family" ; rr:datatype xsd:string ] ] ;
+  rr:predicateObjectMap [ rr:predicate sc:list_price ; rr:objectMap [ rr:column "list_price" ; rr:datatype xsd:double ] ] ;
+  rr:predicateObjectMap [ rr:predicate sc:launch_year ; rr:objectMap [ rr:column "launch_year" ; rr:datatype xsd:integer ] ] .
+
+<#NodePlant>
+  rr:logicalTable [ rr:sqlQuery "SELECT id, city, country, capacity_units_per_week, utilization FROM {NODES_TABLE} WHERE label = 'Plant'" ] ;
+  rr:subjectMap [ rr:template "http://graphbench.databricks.com/supply-chain#node/{id}" ; rr:class sc:Plant ] ;
+  rr:predicateObjectMap [ rr:predicate sc:city ; rr:objectMap [ rr:column "city" ; rr:datatype xsd:string ] ] ;
+  rr:predicateObjectMap [ rr:predicate sc:country ; rr:objectMap [ rr:column "country" ; rr:datatype xsd:string ] ] ;
+  rr:predicateObjectMap [ rr:predicate sc:capacity_units_per_week ; rr:objectMap [ rr:column "capacity_units_per_week" ; rr:datatype xsd:integer ] ] ;
+  rr:predicateObjectMap [ rr:predicate sc:utilization ; rr:objectMap [ rr:column "utilization" ; rr:datatype xsd:double ] ] .
+
+<#NodeDistributionCenter>
+  rr:logicalTable [ rr:sqlQuery "SELECT id, city, region, sq_ft FROM {NODES_TABLE} WHERE label = 'DistributionCenter'" ] ;
+  rr:subjectMap [ rr:template "http://graphbench.databricks.com/supply-chain#node/{id}" ; rr:class sc:DistributionCenter ] ;
+  rr:predicateObjectMap [ rr:predicate sc:city ; rr:objectMap [ rr:column "city" ; rr:datatype xsd:string ] ] ;
+  rr:predicateObjectMap [ rr:predicate sc:region ; rr:objectMap [ rr:column "region" ; rr:datatype xsd:string ] ] ;
+  rr:predicateObjectMap [ rr:predicate sc:sq_ft ; rr:objectMap [ rr:column "sq_ft" ; rr:datatype xsd:integer ] ] .
+
+<#NodeCustomer>
+  rr:logicalTable [ rr:sqlQuery "SELECT id, segment, region, annual_revenue_usd FROM {NODES_TABLE} WHERE label = 'Customer'" ] ;
+  rr:subjectMap [ rr:template "http://graphbench.databricks.com/supply-chain#node/{id}" ; rr:class sc:Customer ] ;
+  rr:predicateObjectMap [ rr:predicate sc:segment ; rr:objectMap [ rr:column "segment" ; rr:datatype xsd:string ] ] ;
+  rr:predicateObjectMap [ rr:predicate sc:region ; rr:objectMap [ rr:column "region" ; rr:datatype xsd:string ] ] ;
+  rr:predicateObjectMap [ rr:predicate sc:annual_revenue_usd ; rr:objectMap [ rr:column "annual_revenue_usd" ; rr:datatype xsd:integer ] ] .
+
+<#EdgeSupplies>
+  rr:logicalTable [ rr:sqlQuery "SELECT src, dst FROM {EDGES_TABLE} WHERE type = 'SUPPLIES'" ] ;
+  rr:subjectMap [ rr:template "http://graphbench.databricks.com/supply-chain#node/{src}" ] ;
+  rr:predicateObjectMap [ rr:predicate sc:SUPPLIES ; rr:objectMap [ rr:template "http://graphbench.databricks.com/supply-chain#node/{dst}" ] ] .
+
+<#EdgeSuppliesTo>
+  rr:logicalTable [ rr:sqlQuery "SELECT src, dst FROM {EDGES_TABLE} WHERE type = 'SUPPLIES_TO'" ] ;
+  rr:subjectMap [ rr:template "http://graphbench.databricks.com/supply-chain#node/{src}" ] ;
+  rr:predicateObjectMap [ rr:predicate sc:SUPPLIES_TO ; rr:objectMap [ rr:template "http://graphbench.databricks.com/supply-chain#node/{dst}" ] ] .
+
+<#EdgeUsedIn>
+  rr:logicalTable [ rr:sqlQuery "SELECT src, dst FROM {EDGES_TABLE} WHERE type = 'USED_IN'" ] ;
+  rr:subjectMap [ rr:template "http://graphbench.databricks.com/supply-chain#node/{src}" ] ;
+  rr:predicateObjectMap [ rr:predicate sc:USED_IN ; rr:objectMap [ rr:template "http://graphbench.databricks.com/supply-chain#node/{dst}" ] ] .
+
+<#EdgeMadeAt>
+  rr:logicalTable [ rr:sqlQuery "SELECT src, dst FROM {EDGES_TABLE} WHERE type = 'MADE_AT'" ] ;
+  rr:subjectMap [ rr:template "http://graphbench.databricks.com/supply-chain#node/{src}" ] ;
+  rr:predicateObjectMap [ rr:predicate sc:MADE_AT ; rr:objectMap [ rr:template "http://graphbench.databricks.com/supply-chain#node/{dst}" ] ] .
+
+<#EdgeShipsTo>
+  rr:logicalTable [ rr:sqlQuery "SELECT src, dst FROM {EDGES_TABLE} WHERE type = 'SHIPS_TO'" ] ;
+  rr:subjectMap [ rr:template "http://graphbench.databricks.com/supply-chain#node/{src}" ] ;
+  rr:predicateObjectMap [ rr:predicate sc:SHIPS_TO ; rr:objectMap [ rr:template "http://graphbench.databricks.com/supply-chain#node/{dst}" ] ] .
+
+<#EdgeServes>
+  rr:logicalTable [ rr:sqlQuery "SELECT src, dst FROM {EDGES_TABLE} WHERE type = 'SERVES'" ] ;
+  rr:subjectMap [ rr:template "http://graphbench.databricks.com/supply-chain#node/{src}" ] ;
+  rr:predicateObjectMap [ rr:predicate sc:SERVES ; rr:objectMap [ rr:template "http://graphbench.databricks.com/supply-chain#node/{dst}" ] ] .
+
+<#EdgeOrders>
+  rr:logicalTable [ rr:sqlQuery "SELECT src, dst FROM {EDGES_TABLE} WHERE type = 'ORDERS'" ] ;
+  rr:subjectMap [ rr:template "http://graphbench.databricks.com/supply-chain#node/{src}" ] ;
+  rr:predicateObjectMap [ rr:predicate sc:ORDERS ; rr:objectMap [ rr:template "http://graphbench.databricks.com/supply-chain#node/{dst}" ] ] .
+
+<#EdgeSuppliesReified>
+  rr:logicalTable [ rr:sqlQuery "SELECT src, dst, unit_price, lead_time_days, share_pct FROM {EDGES_TABLE} WHERE type = 'SUPPLIES'" ] ;
+  rr:subjectMap [ rr:template "http://graphbench.databricks.com/supply-chain#edge/SUPPLIES/{src}/{dst}" ; rr:class sc:SUPPLIES_Edge ] ;
+  rr:predicateObjectMap [ rr:predicate sc:edgeSrc ; rr:objectMap [ rr:template "http://graphbench.databricks.com/supply-chain#node/{src}" ] ] ;
+  rr:predicateObjectMap [ rr:predicate sc:edgeDst ; rr:objectMap [ rr:template "http://graphbench.databricks.com/supply-chain#node/{dst}" ] ] ;
+  rr:predicateObjectMap [ rr:predicate sc:unit_price ; rr:objectMap [ rr:column "unit_price" ; rr:datatype xsd:double ] ] ;
+  rr:predicateObjectMap [ rr:predicate sc:lead_time_days ; rr:objectMap [ rr:column "lead_time_days" ; rr:datatype xsd:integer ] ] ;
+  rr:predicateObjectMap [ rr:predicate sc:share_pct ; rr:objectMap [ rr:column "share_pct" ; rr:datatype xsd:double ] ] .
+
+<#EdgeSuppliesToReified>
+  rr:logicalTable [ rr:sqlQuery "SELECT src, dst, material FROM {EDGES_TABLE} WHERE type = 'SUPPLIES_TO'" ] ;
+  rr:subjectMap [ rr:template "http://graphbench.databricks.com/supply-chain#edge/SUPPLIES_TO/{src}/{dst}" ; rr:class sc:SUPPLIES_TO_Edge ] ;
+  rr:predicateObjectMap [ rr:predicate sc:edgeSrc ; rr:objectMap [ rr:template "http://graphbench.databricks.com/supply-chain#node/{src}" ] ] ;
+  rr:predicateObjectMap [ rr:predicate sc:edgeDst ; rr:objectMap [ rr:template "http://graphbench.databricks.com/supply-chain#node/{dst}" ] ] ;
+  rr:predicateObjectMap [ rr:predicate sc:material ; rr:objectMap [ rr:column "material" ; rr:datatype xsd:string ] ] .
+
+<#EdgeUsedInReified>
+  rr:logicalTable [ rr:sqlQuery "SELECT src, dst, qty_per_unit FROM {EDGES_TABLE} WHERE type = 'USED_IN'" ] ;
+  rr:subjectMap [ rr:template "http://graphbench.databricks.com/supply-chain#edge/USED_IN/{src}/{dst}" ; rr:class sc:USED_IN_Edge ] ;
+  rr:predicateObjectMap [ rr:predicate sc:edgeSrc ; rr:objectMap [ rr:template "http://graphbench.databricks.com/supply-chain#node/{src}" ] ] ;
+  rr:predicateObjectMap [ rr:predicate sc:edgeDst ; rr:objectMap [ rr:template "http://graphbench.databricks.com/supply-chain#node/{dst}" ] ] ;
+  rr:predicateObjectMap [ rr:predicate sc:qty_per_unit ; rr:objectMap [ rr:column "qty_per_unit" ; rr:datatype xsd:integer ] ] .
+
+<#EdgeMadeAtReified>
+  rr:logicalTable [ rr:sqlQuery "SELECT src, dst, line, weekly_output FROM {EDGES_TABLE} WHERE type = 'MADE_AT'" ] ;
+  rr:subjectMap [ rr:template "http://graphbench.databricks.com/supply-chain#edge/MADE_AT/{src}/{dst}" ; rr:class sc:MADE_AT_Edge ] ;
+  rr:predicateObjectMap [ rr:predicate sc:edgeSrc ; rr:objectMap [ rr:template "http://graphbench.databricks.com/supply-chain#node/{src}" ] ] ;
+  rr:predicateObjectMap [ rr:predicate sc:edgeDst ; rr:objectMap [ rr:template "http://graphbench.databricks.com/supply-chain#node/{dst}" ] ] ;
+  rr:predicateObjectMap [ rr:predicate sc:line ; rr:objectMap [ rr:column "line" ; rr:datatype xsd:string ] ] ;
+  rr:predicateObjectMap [ rr:predicate sc:weekly_output ; rr:objectMap [ rr:column "weekly_output" ; rr:datatype xsd:integer ] ] .
+
+<#EdgeShipsToReified>
+  rr:logicalTable [ rr:sqlQuery "SELECT src, dst, mode, transit_days FROM {EDGES_TABLE} WHERE type = 'SHIPS_TO'" ] ;
+  rr:subjectMap [ rr:template "http://graphbench.databricks.com/supply-chain#edge/SHIPS_TO/{src}/{dst}" ; rr:class sc:SHIPS_TO_Edge ] ;
+  rr:predicateObjectMap [ rr:predicate sc:edgeSrc ; rr:objectMap [ rr:template "http://graphbench.databricks.com/supply-chain#node/{src}" ] ] ;
+  rr:predicateObjectMap [ rr:predicate sc:edgeDst ; rr:objectMap [ rr:template "http://graphbench.databricks.com/supply-chain#node/{dst}" ] ] ;
+  rr:predicateObjectMap [ rr:predicate sc:mode ; rr:objectMap [ rr:column "mode" ; rr:datatype xsd:string ] ] ;
+  rr:predicateObjectMap [ rr:predicate sc:transit_days ; rr:objectMap [ rr:column "transit_days" ; rr:datatype xsd:integer ] ] .
+
+<#EdgeServesReified>
+  rr:logicalTable [ rr:sqlQuery "SELECT src, dst, sla_days FROM {EDGES_TABLE} WHERE type = 'SERVES'" ] ;
+  rr:subjectMap [ rr:template "http://graphbench.databricks.com/supply-chain#edge/SERVES/{src}/{dst}" ; rr:class sc:SERVES_Edge ] ;
+  rr:predicateObjectMap [ rr:predicate sc:edgeSrc ; rr:objectMap [ rr:template "http://graphbench.databricks.com/supply-chain#node/{src}" ] ] ;
+  rr:predicateObjectMap [ rr:predicate sc:edgeDst ; rr:objectMap [ rr:template "http://graphbench.databricks.com/supply-chain#node/{dst}" ] ] ;
+  rr:predicateObjectMap [ rr:predicate sc:sla_days ; rr:objectMap [ rr:column "sla_days" ; rr:datatype xsd:integer ] ] .
+
+<#EdgeOrdersReified>
+  rr:logicalTable [ rr:sqlQuery "SELECT src, dst, units_ytd, orders_ytd, last_order_date FROM {EDGES_TABLE} WHERE type = 'ORDERS'" ] ;
+  rr:subjectMap [ rr:template "http://graphbench.databricks.com/supply-chain#edge/ORDERS/{src}/{dst}" ; rr:class sc:ORDERS_Edge ] ;
+  rr:predicateObjectMap [ rr:predicate sc:edgeSrc ; rr:objectMap [ rr:template "http://graphbench.databricks.com/supply-chain#node/{src}" ] ] ;
+  rr:predicateObjectMap [ rr:predicate sc:edgeDst ; rr:objectMap [ rr:template "http://graphbench.databricks.com/supply-chain#node/{dst}" ] ] ;
+  rr:predicateObjectMap [ rr:predicate sc:units_ytd ; rr:objectMap [ rr:column "units_ytd" ; rr:datatype xsd:integer ] ] ;
+  rr:predicateObjectMap [ rr:predicate sc:orders_ytd ; rr:objectMap [ rr:column "orders_ytd" ; rr:datatype xsd:integer ] ] ;
+  rr:predicateObjectMap [ rr:predicate sc:last_order_date ; rr:objectMap [ rr:column "last_order_date" ; rr:datatype xsd:string ] ] .

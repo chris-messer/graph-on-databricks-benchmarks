@@ -41,7 +41,7 @@
     "known_issue": {"type": ["string", "null"], "description": "Documented engine caveat for this query, from the adapter."},
     "engine_ms": {"type": ["number", "null"], "description": "Time inside the engine. In-process engines: execute+fetch. Warehouse engines: warehouse total_time_ms from query history (excludes result fetch). Setup rows: load/open time."},
     "e2e_ms": {"type": ["number", "null"], "description": "Client-measured time: translate + execute + fetch, from the client in `client`."},
-    "translate_ms": {"type": ["number", "null"], "description": "Cypher-to-SQL translation time (translators only)."},
+    "translate_ms": {"type": ["number", "null"], "description": "Query-to-SQL translation time (translators only, Cypher or SPARQL)."},
     "peak_rss_mb": {"type": ["number", "null"], "description": "Peak resident memory of the engine process so far (in-process engines only; for oom rows, the watchdog's last reading)."},
     "rss_mb": {"type": ["number", "null"]},
     "compute": {
@@ -54,9 +54,10 @@
       "description": "Where e2e_ms was measured: laptop, databricks_app, databricks_job (a serverless job task acting as the warehouse client), or serverless_spark_job (engine and timer in the same serverless Spark job).",
       "properties": {"location": {"enum": ["laptop", "databricks_app", "databricks_job", "serverless_spark_job"]}}
     },
-    "track": {"enum": ["query", "analysis"], "description": "query: the Cypher query spec (benchmarks/spec.yaml); analysis: graph algorithms (benchmarks/analysis_spec.yaml)."},
-    "correctness_basis": {"enum": ["expected_answers", "prograph_cross_check", "networkx_reference", "spark_sql_crosscheck", "size_invariant", "unverified", null],
-                          "description": "What the answer was checked against: expected_answers (reference answers, query track), prograph_cross_check (prograph's warehouse result where no reference exists), networkx_reference (a separate NetworkX run of the same algorithm code, analysis track), spark_sql_crosscheck (an independent Spark SQL computation or shortest-path certificate, analysis track), size_invariant (q5 only: its answer is the same 385 rows at every size by construction, so it is compared with the reference answer from smaller sizes), unverified."},
+    "track": {"enum": ["query", "analysis", "sparql"], "description": "query: the Cypher query spec (benchmarks/spec.yaml); analysis: graph algorithms (benchmarks/analysis_spec.yaml); sparql: SPARQL 1.1 equivalent track (benchmarks/spec.yaml)."},
+    "query_language": {"enum": ["cypher", "sparql", null], "description": "Query language executed for this row (cypher for query track, sparql for sparql track)."},
+    "correctness_basis": {"enum": ["expected_answers", "expected_sparql", "prograph_cross_check", "networkx_reference", "spark_sql_crosscheck", "size_invariant", "unverified", null],
+                          "description": "What the answer was checked against: expected_answers (reference answers, query track), expected_sparql (SPARQL expected answers / derived projection for approximate queries), prograph_cross_check (prograph's warehouse result where no reference exists), networkx_reference (a separate NetworkX run of the same algorithm code, analysis track), spark_sql_crosscheck (an independent Spark SQL computation or shortest-path certificate, analysis track), size_invariant (q5 only: its answer is the same 385 rows at every size by construction, so it is compared with the reference answer from smaller sizes), unverified."},
     "reported_status": {"enum": ["ok", "unsupported", "translate_error", "error", "timeout", "oom", "skipped", "not_run_oom", "harness_limited"],
                         "description": "Status used in tables and charts. Equals status except: stall-guard timeouts at >= 95% of the memory limit are reported as oom (inferred); harness_limited marks cells that failed because of a harness setting and were not rerun (not conclusive); not_run_oom marks sizes not attempted because a smaller size ran out of memory or the size was projected not to fit."},
     "reported_reason": {"type": ["string", "null"], "description": "Why reported_status differs from status, or why a row was not run."},

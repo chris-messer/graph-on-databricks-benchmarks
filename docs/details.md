@@ -38,7 +38,7 @@ Two properties of the data matter for correctness checks. As an undirected simpl
 
 ## Retrieval queries
 
-Versioned in [`benchmarks/spec.yaml`](../benchmarks/spec.yaml) (`spec_version: "1.0"`). Each query has Cypher text and a result `key` used for correctness. NetworkX equivalents are hand-written in [`graphbench/adapters/networkx_engine.py`](../graphbench/adapters/networkx_engine.py).
+Versioned in [`benchmarks/spec.yaml`](../benchmarks/spec.yaml) (`spec_version: "1.1"`, including equivalent SPARQL 1.1 definitions). Each query has Cypher text, a plain-language question, SPARQL 1.1 query and expressibility rating, and a result `key` used for correctness. See [`docs/sparql-track.md`](sparql-track.md) and [`docs/sparql-feasibility.md`](sparql-feasibility.md) for the SPARQL 1.1 track and Ontop warehouse adapter. NetworkX equivalents are hand-written in [`graphbench/adapters/networkx_engine.py`](../graphbench/adapters/networkx_engine.py).
 
 | Id | What it asks | Category | Rows (100k / 1M) |
 |---|---|---|---|
@@ -109,6 +109,10 @@ The full setup, reload and peak-memory table per engine, size and app is in [`re
 - Returns NULL, with no error, for a property missing from its YAML mapping, so an incomplete mapping gives silent wrong answers. (Not triggered here: every queried property is mapped.)
 - Turns an untyped variable-length pattern into a union over every label and type pair: q4 is 85 KB of SQL and the slowest query in the benchmark (27 s at 1M, 129 s at 15M on Small).
 - Declares `Requires-Python >=3.12` and needs a newer pyarrow than serverless jobs ship; the job installs it into a private folder and runs each query in a child process ([`prograph_warehouse.py`](../graphbench/adapters/prograph_warehouse.py)). It works, but it is unsupported by the package.
+
+**Ontop 5.5.0** (SPARQL 1.1 track)
+- Does not translate recursive / arbitrary-length SPARQL property paths (`(p|^p)+` / `*`): `q5_vlp_unbounded` fails loudly with `OntopUnsupportedInputQueryException`.
+- Tomcat JDBC Pool bypasses `DriverManager` by loading the configured driver class directly, so [`ontop_warehouse.py`](../graphbench/adapters/ontop_warehouse.py) compiles a child-first `com.databricks.client.jdbc.Driver` shim that enforces `SET use_cached_result = false` and `SET STATEMENT_TIMEOUT` on every opened connection.
 
 **Relate 1.5.0**
 - Default per-value limit of 256 MB (`RELATE_EXPRESSION_MEMORY_LIMIT`) stops q2 at 3M and above, in the app and in the reference build. Set it explicitly for large graphs.

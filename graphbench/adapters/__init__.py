@@ -10,6 +10,7 @@ REGISTRY = {
     "relate_databricks_app": "graphbench.adapters.relate_engine:RelateDatabricksApp",
     "gsql2rsql_warehouse": "graphbench.adapters.gsql2rsql_warehouse:Gsql2rsqlWarehouse",
     "prograph_warehouse": "graphbench.adapters.prograph_warehouse:PrographWarehouse",
+    "ontop_warehouse": "graphbench.adapters.ontop_warehouse:OntopWarehouse",
 }
 
 

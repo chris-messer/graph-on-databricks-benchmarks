@@ -1,0 +1,89 @@
+[PrefixDeclaration]
+sc: http://graphbench.databricks.com/supply-chain#
+xsd: http://www.w3.org/2001/XMLSchema#
+
+[MappingDeclaration] @collection [[
+mappingId nodes-core
+target sc:node/{id} sc:id {id}^^xsd:string ; sc:name {name}^^xsd:string .
+source SELECT id, name FROM {NODES_TABLE}
+
+mappingId node-supplier
+target sc:node/{id} a sc:Supplier ; sc:country {country}^^xsd:string ; sc:city {city}^^xsd:string ; sc:tier {tier}^^xsd:integer ; sc:risk_score {risk_score}^^xsd:double ; sc:on_time_rate {on_time_rate}^^xsd:double .
+source SELECT id, country, city, tier, risk_score, on_time_rate FROM {NODES_TABLE} WHERE label = 'Supplier'
+
+mappingId node-part
+target sc:node/{id} a sc:Part ; sc:category {category}^^xsd:string ; sc:unit_cost {unit_cost}^^xsd:double ; sc:lead_time_days {lead_time_days}^^xsd:integer ; sc:critical {critical}^^xsd:boolean .
+source SELECT id, category, unit_cost, lead_time_days, critical FROM {NODES_TABLE} WHERE label = 'Part'
+
+mappingId node-product
+target sc:node/{id} a sc:Product ; sc:sku {sku}^^xsd:string ; sc:family {family}^^xsd:string ; sc:list_price {list_price}^^xsd:double ; sc:launch_year {launch_year}^^xsd:integer .
+source SELECT id, sku, family, list_price, launch_year FROM {NODES_TABLE} WHERE label = 'Product'
+
+mappingId node-plant
+target sc:node/{id} a sc:Plant ; sc:city {city}^^xsd:string ; sc:country {country}^^xsd:string ; sc:capacity_units_per_week {capacity_units_per_week}^^xsd:integer ; sc:utilization {utilization}^^xsd:double .
+source SELECT id, city, country, capacity_units_per_week, utilization FROM {NODES_TABLE} WHERE label = 'Plant'
+
+mappingId node-dc
+target sc:node/{id} a sc:DistributionCenter ; sc:city {city}^^xsd:string ; sc:region {region}^^xsd:string ; sc:sq_ft {sq_ft}^^xsd:integer .
+source SELECT id, city, region, sq_ft FROM {NODES_TABLE} WHERE label = 'DistributionCenter'
+
+mappingId node-customer
+target sc:node/{id} a sc:Customer ; sc:segment {segment}^^xsd:string ; sc:region {region}^^xsd:string ; sc:annual_revenue_usd {annual_revenue_usd}^^xsd:integer .
+source SELECT id, segment, region, annual_revenue_usd FROM {NODES_TABLE} WHERE label = 'Customer'
+
+mappingId edge-supplies
+target sc:node/{src} sc:SUPPLIES sc:node/{dst} .
+source SELECT src, dst FROM {EDGES_TABLE} WHERE type = 'SUPPLIES'
+
+mappingId edge-supplies-to
+target sc:node/{src} sc:SUPPLIES_TO sc:node/{dst} .
+source SELECT src, dst FROM {EDGES_TABLE} WHERE type = 'SUPPLIES_TO'
+
+mappingId edge-used-in
+target sc:node/{src} sc:USED_IN sc:node/{dst} .
+source SELECT src, dst FROM {EDGES_TABLE} WHERE type = 'USED_IN'
+
+mappingId edge-made-at
+target sc:node/{src} sc:MADE_AT sc:node/{dst} .
+source SELECT src, dst FROM {EDGES_TABLE} WHERE type = 'MADE_AT'
+
+mappingId edge-ships-to
+target sc:node/{src} sc:SHIPS_TO sc:node/{dst} .
+source SELECT src, dst FROM {EDGES_TABLE} WHERE type = 'SHIPS_TO'
+
+mappingId edge-serves
+target sc:node/{src} sc:SERVES sc:node/{dst} .
+source SELECT src, dst FROM {EDGES_TABLE} WHERE type = 'SERVES'
+
+mappingId edge-orders
+target sc:node/{src} sc:ORDERS sc:node/{dst} .
+source SELECT src, dst FROM {EDGES_TABLE} WHERE type = 'ORDERS'
+
+mappingId edge-supplies-reified
+target sc:edge/SUPPLIES/{src}/{dst} a sc:SUPPLIES_Edge ; sc:edgeSrc sc:node/{src} ; sc:edgeDst sc:node/{dst} ; sc:unit_price {unit_price}^^xsd:double ; sc:lead_time_days {lead_time_days}^^xsd:integer ; sc:share_pct {share_pct}^^xsd:double .
+source SELECT src, dst, unit_price, lead_time_days, share_pct FROM {EDGES_TABLE} WHERE type = 'SUPPLIES'
+
+mappingId edge-supplies-to-reified
+target sc:edge/SUPPLIES_TO/{src}/{dst} a sc:SUPPLIES_TO_Edge ; sc:edgeSrc sc:node/{src} ; sc:edgeDst sc:node/{dst} ; sc:material {material}^^xsd:string .
+source SELECT src, dst, material FROM {EDGES_TABLE} WHERE type = 'SUPPLIES_TO'
+
+mappingId edge-used-in-reified
+target sc:edge/USED_IN/{src}/{dst} a sc:USED_IN_Edge ; sc:edgeSrc sc:node/{src} ; sc:edgeDst sc:node/{dst} ; sc:qty_per_unit {qty_per_unit}^^xsd:integer .
+source SELECT src, dst, qty_per_unit FROM {EDGES_TABLE} WHERE type = 'USED_IN'
+
+mappingId edge-made-at-reified
+target sc:edge/MADE_AT/{src}/{dst} a sc:MADE_AT_Edge ; sc:edgeSrc sc:node/{src} ; sc:edgeDst sc:node/{dst} ; sc:line {line}^^xsd:string ; sc:weekly_output {weekly_output}^^xsd:integer .
+source SELECT src, dst, line, weekly_output FROM {EDGES_TABLE} WHERE type = 'MADE_AT'
+
+mappingId edge-ships-to-reified
+target sc:edge/SHIPS_TO/{src}/{dst} a sc:SHIPS_TO_Edge ; sc:edgeSrc sc:node/{src} ; sc:edgeDst sc:node/{dst} ; sc:mode {mode}^^xsd:string ; sc:transit_days {transit_days}^^xsd:integer .
+source SELECT src, dst, mode, transit_days FROM {EDGES_TABLE} WHERE type = 'SHIPS_TO'
+
+mappingId edge-serves-reified
+target sc:edge/SERVES/{src}/{dst} a sc:SERVES_Edge ; sc:edgeSrc sc:node/{src} ; sc:edgeDst sc:node/{dst} ; sc:sla_days {sla_days}^^xsd:integer .
+source SELECT src, dst, sla_days FROM {EDGES_TABLE} WHERE type = 'SERVES'
+
+mappingId edge-orders-reified
+target sc:edge/ORDERS/{src}/{dst} a sc:ORDERS_Edge ; sc:edgeSrc sc:node/{src} ; sc:edgeDst sc:node/{dst} ; sc:units_ytd {units_ytd}^^xsd:integer ; sc:orders_ytd {orders_ytd}^^xsd:integer ; sc:last_order_date {last_order_date}^^xsd:string .
+source SELECT src, dst, units_ytd, orders_ytd, last_order_date FROM {EDGES_TABLE} WHERE type = 'ORDERS'
+]]

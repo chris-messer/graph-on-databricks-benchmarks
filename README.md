@@ -281,7 +281,7 @@ Everything ran in Databricks:
 | Generate | Serverless job | Generated each size into Delta tables. |
 | Build | Serverless job | Built the Parquet files, Relate's `.rl` file and the reference answers into a Unity Catalog volume. |
 | Retrieval and analysis in apps | Three runner apps (MEDIUM, LARGE, XLARGE) | Loaded those files and ran Relate and NetworkX. An orchestration job started them through trigger files, because jobs cannot call app APIs. |
-| Warehouse engines | Serverless job and SQL warehouses | Ran gsql2rsql and prograph. |
+| Warehouse engines | Serverless job and SQL warehouses | Ran gsql2rsql and prograph (Cypher), plus Ontop on the SPARQL 1.1 track ([docs/sparql-track.md](docs/sparql-track.md)). |
 | nodeweave | Separate serverless Spark job, not in this repo | Ran nodeweave. |
 | Export | [`scripts/export_final_results.py`](scripts/export_final_results.py) | Every result row went to Delta; the script scrubbed and exported them to `results/runs/`. Every table and chart here is generated from those files. |
 
@@ -308,6 +308,7 @@ Full architecture, results format and repo layout: [docs/architecture.md](docs/a
 | Remove every workspace resource | [docs/architecture.md, Cleanup](docs/architecture.md#cleanup) |
 | Method, memory model, known issues, lessons, which option when | [docs/details.md](docs/details.md) |
 | Every table for every size | [results/SUMMARY.md](results/SUMMARY.md) |
+| SPARQL 1.1 track & open-source feasibility | [docs/sparql-track.md](docs/sparql-track.md), [docs/sparql-feasibility.md](docs/sparql-feasibility.md) |
 | Original laptop benchmark (this repo was seeded from [chris-messer/relate-vs-networkx-benchmarks](https://github.com/chris-messer/relate-vs-networkx-benchmarks)) | [laptop_baseline/README.md](laptop_baseline/README.md) |
 
 nodeweave's runs cannot be reproduced from this repo: it is proprietary and its benchmark job is not published.

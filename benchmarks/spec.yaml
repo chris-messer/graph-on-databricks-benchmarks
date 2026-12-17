@@ -1,6 +1,6 @@
 # Graph-on-Databricks benchmark spec. Bump spec_version when a dataset or query changes meaning;
 # results rows record the spec_version they were produced with.
-spec_version: "1.0"
+spec_version: "1.1"
 
 generator:
   name: supply_chain_clusters
@@ -66,22 +66,56 @@ datasets:
 # cross-checks it against the second; every timed run is compared with the stored reference answer.
 reference_engines: [relate_local, networkx_local]
 
+# Faithful RDF 1.1 representation for the SPARQL track (see mappings/README.md and docs/sparql-track.md).
+rdf_model:
+  namespace: "http://graphbench.databricks.com/supply-chain#"
+  prefix: "sc"
+  node_iri: "sc:node/{id}"
+  edge_representation: reified_plus_direct
+  edge_iri: "sc:edge/{type}/{src}/{dst}"
+  notes: >-
+    Every node has rdf:type sc:<Label> and typed XSD literal properties (sc:id, sc:critical, ...).
+    Every edge is modeled both as a direct object property (sc:node/{src} sc:<TYPE> sc:node/{dst}) for
+    1-hop and property-path traversal and as a reified edge resource (sc:edge/{type}/{src}/{dst} a
+    sc:<TYPE>_Edge ; sc:edgeSrc ; sc:edgeDst + typed edge properties such as sc:units_ytd). Reification
+    is standard RDF 1.1 and supported by Ontop, rdflib, Oxigraph, and R2RML/OBDA mappings without RDF-star
+    (RDF 1.2) or named-graph workarounds; (src, type, dst) is unique across all scales by construction.
+
 # key: the returned columns that identify a row. "entity" columns are nodes; their `id` property is used.
 # Rows are compared as multisets of these key tuples against the reference answer.
 queries:
   - id: q1_one_hop
     legacy_id: a
     title: 1-hop Supplier to Part, returning whole nodes, ordered, LIMIT 300
+    question: >-
+      Which supplier-part pairs are connected by a SUPPLIES relationship, returning the first 300
+      supplier and part nodes ordered by supplier ID then part ID?
     category: fixed_hop
+    language_expressibility: exact
     cypher: >-
       MATCH (s:Supplier)-[:SUPPLIES]->(p:Part)
       RETURN s, p ORDER BY s.id, p.id LIMIT 300
+    sparql: |-
+      PREFIX sc: <http://graphbench.databricks.com/supply-chain#>
+      SELECT ?s ?p WHERE {
+        ?s a sc:Supplier ; sc:id ?s_id ; sc:SUPPLIES ?p .
+        ?p a sc:Part ; sc:id ?p_id .
+      }
+      ORDER BY ?s_id ?p_id
+      LIMIT 300
+    sparql_notes: >-
+      Returns node IRIs ?s and ?p (normalized to node IDs) in the same order and 300-row slice as Cypher.
     key: [{col: s, kind: entity}, {col: p, kind: entity}]
 
   - id: q2_topk_then_match
     legacy_id: b
     title: Top 10 customers by units ordered, then their orders (WITH-aggregate-ORDER-LIMIT-then-MATCH)
+    question: >-
+      Who are the top 10 customers by total year-to-date units ordered (ties broken by customer ID), and
+      what are all of their product orders alongside each customer, order edge, product, and total units
+      ordered (ordered by total units descending, limit 300)?
     category: aggregation
+    language_expressibility: exact
     cypher: >-
       MATCH (c:Customer)-[o:ORDERS]->(:Product)
       WITH c, sum(o.units_ytd) AS total_units
@@ -89,52 +123,157 @@ queries:
       MATCH (c)-[o2:ORDERS]->(p:Product)
       RETURN c, o2, p, total_units
       ORDER BY total_units DESC LIMIT 300
+    sparql: |-
+      PREFIX sc: <http://graphbench.databricks.com/supply-chain#>
+      SELECT ?c ?o2 ?p ?total_units WHERE {
+        {
+          SELECT ?c (SUM(?u) AS ?total_units) WHERE {
+            ?o a sc:ORDERS_Edge ;
+               sc:edgeSrc ?c ;
+               sc:edgeDst ?prod ;
+               sc:units_ytd ?u .
+            ?c a sc:Customer ; sc:id ?cid .
+            ?prod a sc:Product .
+          }
+          GROUP BY ?c ?cid
+          ORDER BY DESC(?total_units) ?cid
+          LIMIT 10
+        }
+        ?o2 a sc:ORDERS_Edge ;
+            sc:edgeSrc ?c ;
+            sc:edgeDst ?p .
+        ?p a sc:Product .
+      }
+      ORDER BY DESC(?total_units)
+      LIMIT 300
+    sparql_notes: >-
+      Uses reified sc:ORDERS_Edge nodes so o2 and o.units_ytd map faithfully in RDF 1.1, and a SPARQL 1.1
+      subselect with GROUP BY, SUM, ORDER BY, and LIMIT 10 equivalent to Cypher's WITH-ORDER-LIMIT pipeline.
     key: [{col: c, kind: entity}, {col: p, kind: entity}, {col: total_units, kind: int}]
 
   - id: q3_three_hop
     legacy_id: c
     title: 3-hop Supplier to Part to Product to Customer, ordered, LIMIT 300
+    question: >-
+      What are the first 300 four-node chains from supplier to supplied part to product to ordering
+      customer, returning their four IDs in lexicographical order?
     category: fixed_hop
+    language_expressibility: exact
     cypher: >-
       MATCH (s:Supplier)-[:SUPPLIES]->(pt:Part)-[:USED_IN]->(pr:Product)<-[:ORDERS]-(c:Customer)
       RETURN s.id AS supplier_id, pt.id AS part_id, pr.id AS product_id, c.id AS customer_id
       ORDER BY supplier_id, part_id, product_id, customer_id
       LIMIT 300
+    sparql: |-
+      PREFIX sc: <http://graphbench.databricks.com/supply-chain#>
+      SELECT ?supplier_id ?part_id ?product_id ?customer_id WHERE {
+        ?s a sc:Supplier ; sc:id ?supplier_id ; sc:SUPPLIES ?pt .
+        ?pt a sc:Part ; sc:id ?part_id ; sc:USED_IN ?pr .
+        ?pr a sc:Product ; sc:id ?product_id .
+        ?c a sc:Customer ; sc:id ?customer_id ; sc:ORDERS ?pr .
+      }
+      ORDER BY ?supplier_id ?part_id ?product_id ?customer_id
+      LIMIT 300
+    sparql_notes: >-
+      (src, type, dst) is unique and the four endpoint types are disjoint, so SPARQL BGP joins yield the
+      exact same multiset and sorted 300-row slice as Cypher.
     key: [{col: supplier_id, kind: str}, {col: part_id, kind: str}, {col: product_id, kind: str},
           {col: customer_id, kind: str}]
 
   - id: q4_vlp_bounded
     legacy_id: d
     title: Parts within 1..4 hops of plant PLT-01, any relationship type, any direction
+    question: >-
+      Which distinct parts are reachable within 1 to 4 undirected hops of plant PLT-01 across any
+      relationship type, sorted by part ID?
     category: variable_length
+    language_expressibility: exact
     cypher: >-
       MATCH path = (pl:Plant {id: 'PLT-01'})-[*1..4]-(pt:Part)
       RETURN DISTINCT pt.id AS part_id
       ORDER BY part_id
+    sparql: |-
+      PREFIX sc: <http://graphbench.databricks.com/supply-chain#>
+      SELECT DISTINCT ?part_id WHERE {
+        ?pl a sc:Plant ; sc:id "PLT-01" .
+        {
+          ?pl (sc:SUPPLIES|^sc:SUPPLIES|sc:SUPPLIES_TO|^sc:SUPPLIES_TO|sc:USED_IN|^sc:USED_IN|sc:MADE_AT|^sc:MADE_AT|sc:SHIPS_TO|^sc:SHIPS_TO|sc:SERVES|^sc:SERVES|sc:ORDERS|^sc:ORDERS) ?pt .
+        } UNION {
+          ?pl (sc:SUPPLIES|^sc:SUPPLIES|sc:SUPPLIES_TO|^sc:SUPPLIES_TO|sc:USED_IN|^sc:USED_IN|sc:MADE_AT|^sc:MADE_AT|sc:SHIPS_TO|^sc:SHIPS_TO|sc:SERVES|^sc:SERVES|sc:ORDERS|^sc:ORDERS)/(sc:SUPPLIES|^sc:SUPPLIES|sc:SUPPLIES_TO|^sc:SUPPLIES_TO|sc:USED_IN|^sc:USED_IN|sc:MADE_AT|^sc:MADE_AT|sc:SHIPS_TO|^sc:SHIPS_TO|sc:SERVES|^sc:SERVES|sc:ORDERS|^sc:ORDERS) ?pt .
+        } UNION {
+          ?pl (sc:SUPPLIES|^sc:SUPPLIES|sc:SUPPLIES_TO|^sc:SUPPLIES_TO|sc:USED_IN|^sc:USED_IN|sc:MADE_AT|^sc:MADE_AT|sc:SHIPS_TO|^sc:SHIPS_TO|sc:SERVES|^sc:SERVES|sc:ORDERS|^sc:ORDERS)/(sc:SUPPLIES|^sc:SUPPLIES|sc:SUPPLIES_TO|^sc:SUPPLIES_TO|sc:USED_IN|^sc:USED_IN|sc:MADE_AT|^sc:MADE_AT|sc:SHIPS_TO|^sc:SHIPS_TO|sc:SERVES|^sc:SERVES|sc:ORDERS|^sc:ORDERS)/(sc:SUPPLIES|^sc:SUPPLIES|sc:SUPPLIES_TO|^sc:SUPPLIES_TO|sc:USED_IN|^sc:USED_IN|sc:MADE_AT|^sc:MADE_AT|sc:SHIPS_TO|^sc:SHIPS_TO|sc:SERVES|^sc:SERVES|sc:ORDERS|^sc:ORDERS) ?pt .
+        } UNION {
+          ?pl (sc:SUPPLIES|^sc:SUPPLIES|sc:SUPPLIES_TO|^sc:SUPPLIES_TO|sc:USED_IN|^sc:USED_IN|sc:MADE_AT|^sc:MADE_AT|sc:SHIPS_TO|^sc:SHIPS_TO|sc:SERVES|^sc:SERVES|sc:ORDERS|^sc:ORDERS)/(sc:SUPPLIES|^sc:SUPPLIES|sc:SUPPLIES_TO|^sc:SUPPLIES_TO|sc:USED_IN|^sc:USED_IN|sc:MADE_AT|^sc:MADE_AT|sc:SHIPS_TO|^sc:SHIPS_TO|sc:SERVES|^sc:SERVES|sc:ORDERS|^sc:ORDERS)/(sc:SUPPLIES|^sc:SUPPLIES|sc:SUPPLIES_TO|^sc:SUPPLIES_TO|sc:USED_IN|^sc:USED_IN|sc:MADE_AT|^sc:MADE_AT|sc:SHIPS_TO|^sc:SHIPS_TO|sc:SERVES|^sc:SERVES|sc:ORDERS|^sc:ORDERS)/(sc:SUPPLIES|^sc:SUPPLIES|sc:SUPPLIES_TO|^sc:SUPPLIES_TO|sc:USED_IN|^sc:USED_IN|sc:MADE_AT|^sc:MADE_AT|sc:SHIPS_TO|^sc:SHIPS_TO|sc:SERVES|^sc:SERVES|sc:ORDERS|^sc:ORDERS) ?pt .
+        }
+        ?pt a sc:Part ; sc:id ?part_id .
+      }
+      ORDER BY ?part_id
+    sparql_notes: >-
+      SPARQL 1.1 lacks bounded {n,m} property-path quantifiers, so 1..4 hops is written as a 4-branch UNION
+      over undirected predicate alternations. Because SELECT DISTINCT projects only ?part_id and any
+      backtracking walk of length <= 4 contracts to a simple path of length <= 4 (and Plant != Part), the
+      reachable Part set is identical to Cypher relationship-isomorphic traversal.
     key: [{col: part_id, kind: str}]
 
   - id: q5_vlp_unbounded
     legacy_id: e
     title: Every MADE_AT path from plant PLT-01, unbounded length (385 paths, up to 23 hops)
+    question: >-
+      Which nodes are reachable from plant PLT-01 along undirected MADE_AT paths of unbounded length,
+      returning every simple-edge path's destination node ID and hop length (or, in SPARQL 1.1's
+      reachable-set approximation, the distinct reachable node IDs excluding PLT-01)?
     category: variable_length
+    language_expressibility: approximate
     cypher: >-
       MATCH path = (pl:Plant {id: 'PLT-01'})-[:MADE_AT*]-(x)
       RETURN x.id AS node_id, length(path) AS hops
       ORDER BY hops, node_id
+    sparql: |-
+      PREFIX sc: <http://graphbench.databricks.com/supply-chain#>
+      SELECT DISTINCT ?node_id WHERE {
+        ?pl a sc:Plant ; sc:id "PLT-01" .
+        ?pl (sc:MADE_AT|^sc:MADE_AT)+ ?x .
+        ?x sc:id ?node_id .
+        FILTER(?x != ?pl)
+      }
+      ORDER BY ?node_id
+    sparql_notes: >-
+      Approximate: SPARQL 1.1 property paths (+ / *) have set semantics, expose neither path variables nor
+      length(path), and do not enforce edge uniqueness. Thus SPARQL 1.1 cannot express Cypher's 385
+      (node_id, hops) simple-edge paths up to 23 hops; instead it returns the 45 distinct reachable
+      node_id values (with FILTER(?x != ?pl) excluding trivial 2-step edge-reusing self-returns because
+      PLT-01 lies on no simple MADE_AT cycle). Expected answers live in expected_sparql.json.
     key: [{col: node_id, kind: str}, {col: hops, kind: int}]
+    sparql_key: [{col: node_id, kind: str}]
 
   - id: q6_point_two_hop
     title: Suppliers of the parts used in product PRD-001 (anchored 2-hop lookup)
+    question: >-
+      Which distinct suppliers supply parts used in product PRD-001, returning their supplier IDs sorted?
     category: point_lookup
+    language_expressibility: exact
     cypher: >-
       MATCH (pr:Product {id: 'PRD-001'})<-[:USED_IN]-(pt:Part)<-[:SUPPLIES]-(s:Supplier)
       RETURN DISTINCT s.id AS supplier_id
       ORDER BY supplier_id
+    sparql: |-
+      PREFIX sc: <http://graphbench.databricks.com/supply-chain#>
+      SELECT DISTINCT ?supplier_id WHERE {
+        ?pr a sc:Product ; sc:id "PRD-001" .
+        ?pt a sc:Part ; sc:USED_IN ?pr .
+        ?s a sc:Supplier ; sc:SUPPLIES ?pt ; sc:id ?supplier_id .
+      }
+      ORDER BY ?supplier_id
+    sparql_notes: Exact anchored 2-hop traversal matching Cypher DISTINCT supplier_id output.
     key: [{col: supplier_id, kind: str}]
 
   - id: q7_single_sourced_critical
     title: Critical parts with exactly one supplier (typed boolean filter, aggregate, WITH ... WHERE)
+    question: >-
+      Which critical parts (critical = true) are supplied by exactly one supplier, returning their part IDs
+      sorted?
     category: aggregation
+    language_expressibility: exact
     cypher: >-
       MATCH (s:Supplier)-[:SUPPLIES]->(pt:Part)
       WHERE pt.critical = true
@@ -142,4 +281,16 @@ queries:
       WHERE suppliers = 1
       RETURN pt.id AS part_id
       ORDER BY part_id
+    sparql: |-
+      PREFIX sc: <http://graphbench.databricks.com/supply-chain#>
+      SELECT ?part_id WHERE {
+        ?s a sc:Supplier ; sc:SUPPLIES ?pt .
+        ?pt a sc:Part ; sc:id ?part_id ; sc:critical true .
+      }
+      GROUP BY ?pt ?part_id
+      HAVING (COUNT(?s) = 1)
+      ORDER BY ?part_id
+    sparql_notes: >-
+      Exact typed boolean filter (sc:critical true) with GROUP BY and HAVING (COUNT(?s) = 1). Each Part
+      has one unique sc:id, so grouping by (?pt, ?part_id) preserves per-Part supplier counts.
     key: [{col: part_id, kind: str}]

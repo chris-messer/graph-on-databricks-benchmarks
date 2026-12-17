@@ -22,7 +22,8 @@ DATASET_ORDER = ["poc", "s100k", "s400k", "s1m", "s1500k", "s2m", "s3m", "s4m", 
 SIZE_ORDER = ["MEDIUM", "LARGE", "XLARGE"]
 WAREHOUSE_ORDER = ["Small", "Medium", "Large"]
 ENGINE_ORDER = ["relate_databricks_app", "networkx_databricks_app", "gsql2rsql_warehouse", "prograph_warehouse",
-                "networkx_analysis_databricks_app", "nodeweave_serverless", "relate_local", "networkx_local"]
+                "ontop_warehouse", "networkx_analysis_databricks_app", "nodeweave_serverless",
+                "relate_local", "networkx_local"]
 APP_ENGINES = ("relate_databricks_app", "networkx_databricks_app", "networkx_analysis_databricks_app")
 FAILURES = ("oom", "timeout", "error", "translate_error", "unsupported")
 NOT_RUN = ("not_run_oom", "skipped")
@@ -140,7 +141,8 @@ def status_text(rec: dict) -> str:
             "skipped": "not run (OOM)"}.get(st, st)
 
 
-BASIS_MARK = {"networkx_reference": "", "expected_answers": "", "spark_sql_crosscheck": " (Spark SQL check)",
+BASIS_MARK = {"networkx_reference": "", "expected_answers": "", "expected_sparql": "",
+              "spark_sql_crosscheck": " (Spark SQL check)",
               "prograph_cross_check": " (checked against prograph)"}
 
 
@@ -349,6 +351,9 @@ def translator_agreement(summary: dict, warehouse: str = "Small") -> dict:
 
 
 def app_labels_for(summary: dict, dataset: str, track: str = "query") -> list[str]:
+    if track == "sparql":
+        return sorted({k[0] for k in summary if summary[k].get("track") == "sparql"
+                       and k[1] == dataset and k[2] == "_setup"}, key=label_key)
     engines = ("networkx_analysis_databricks_app",) if track == "analysis" else \
         ("relate_databricks_app", "networkx_databricks_app")
     labels = [f"{e} ({s})" for e in engines for s in SIZE_ORDER if (f"{e} ({s})", dataset, "_setup") in summary]
@@ -444,6 +449,18 @@ def main(argv=None):
     print("Each nodeweave summary compared with NetworkX's from the apps (largest app size with an ok row), using "
           "the correctness rules of benchmarks/analysis_spec.yaml with NetworkX as the reference.\n")
     print(agreement_table(summary))
+    if any(r.get("track") == "sparql" for r in summary.values()):
+        print("\n## SPARQL track\n")
+        print("| Query | Language expressibility | Question |\n|---|---|---|")
+        for q in spec.load()["queries"]:
+            expr = q.get("language_expressibility", "exact")
+            question = " ".join(str(q.get("question", q.get("title", ""))).split())
+            print(f"| `{q['id']}` | `{expr}` | {question} |")
+        for d in DATASET_ORDER:
+            labels = app_labels_for(summary, d, "sparql")
+            if labels:
+                print(f"\n### {d} ({ds_name(summary, d)} nodes)\n")
+                print(markdown_table(summary, d, labels, "sparql"))
     print("\n## Setup, reload and memory (in-process engines)\n")
     print(setup_table(summary, sorted({k[0] for k in summary if k[0].split()[0] in APP_ENGINES}, key=label_key)))
 
