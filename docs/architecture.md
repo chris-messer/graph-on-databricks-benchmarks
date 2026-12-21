@@ -18,13 +18,15 @@ flowchart LR
   BUILD --> VOL[("UC volume")]
   ORCH["Orchestration job"] -- "trigger file" --> VOL
   VOL --> APPS["3 runner apps<br/>MEDIUM, LARGE, XLARGE<br/>Relate, NetworkX"]
-  DELTA --> WH["Warehouse job<br/>gsql2rsql, prograph"]
+  DELTA --> WH["Warehouse job<br/>gsql2rsql, prograph, Ontop"]
   WH --> SQLW["SQL warehouse<br/>Small, Medium"]
   DELTA --> NW["nodeweave job<br/>(serverless Spark)"]
+  DELTA --> GF["GraphFrames jobs<br/>(classic r6i.xlarge: 2w, 4w, 8w)"]
   APPS --> RES[("Delta results tables")]
   WH --> RES
   NW --> RES
-  RES --> EXP["export script"] --> FILES["results/runs/*.jsonl"]
+  GF --> RES
+  RES --> EXP["export scripts"] --> FILES["results/runs/*.jsonl"]
 ```
 
 1. **Datasets in Delta.** A serverless job (`graph-bench-generate-delta`, [`jobs/generate_delta.py`](../jobs/generate_delta.py)) generates each size on Spark into typed Delta tables `spark_nodes_<size>` and `spark_edges_<size>`.
@@ -36,7 +38,8 @@ flowchart LR
 7. **Warehouse engines from a job.** gsql2rsql and prograph run from a serverless job ([`jobs/warehouse_bench.py`](../jobs/warehouse_bench.py)) against a Small serverless warehouse for every size and a Medium one for 10M and 15M. Rows go to `warehouse_bench_results`.
 8. **Analysis references.** [`jobs/analysis_reference.py`](../jobs/analysis_reference.py) writes NetworkX reference summaries (`analysis_expected.json`, 100k to 1M), and [`jobs/analysis_sparksql_reference.py`](../jobs/analysis_sparksql_reference.py) computes triangle count and components in plain Spark SQL (1.5M to 5M).
 9. **nodeweave.** A separate serverless Spark job, not in this repo, ran nodeweave on the same datasets (same node and edge counts at every size) and wrote `analysis_results_nodeweave` in the same row format.
-10. **Export.** [`scripts/export_final_results.py`](../scripts/export_final_results.py) reads the three results tables, scrubs workspace identifiers, validates each row against the schema and writes `results/runs/*.jsonl`. Every table and chart is generated from those files.
+10. **GraphFrames on classic Spark.** [`jobs/graphframes_bench.py`](../jobs/graphframes_bench.py) runs open-source GraphFrames `0.12.3` (via [`graphbench/analysis/graphframes_adapter.py`](../graphbench/analysis/graphframes_adapter.py)) across 2-, 4-, and 8-worker memory-optimized (`r6i.xlarge`) classic job clusters under the `Job Compute` policy, writing rows to `analysis_results_graphframes` and a UC volume (`results_graphframes/`).
+11. **Export.** [`scripts/export_final_results.py`](../scripts/export_final_results.py), [`scripts/export_sparql_results.py`](../scripts/export_sparql_results.py), and [`scripts/export_graphframes_results.py`](../scripts/export_graphframes_results.py) read the results tables or volume files, scrub workspace identifiers, validate each row against the schema and write `results/runs/*.jsonl`. Every table and chart is generated from those files.
 
 ## Reproduce
 
@@ -69,12 +72,13 @@ databricks bundle run graph_bench_build_rl -t sandbox -p <your-profile> --params
 databricks bundle run graph_bench_app_runs -t sandbox -p <your-profile> --params run_tag=my_run
 ```
 
-**4. Run the warehouse engines and the analysis references** with [`jobs/warehouse_bench.py`](../jobs/warehouse_bench.py), [`jobs/analysis_reference.py`](../jobs/analysis_reference.py) and [`jobs/analysis_sparksql_reference.py`](../jobs/analysis_sparksql_reference.py) as serverless job tasks (not in the bundle; see each script's `--help`). The nodeweave runs cannot be reproduced from this repo: nodeweave is a proprietary Databricks library and its benchmark job is not published.
+**4. Run the warehouse engines, analysis references, and GraphFrames classic jobs** with [`jobs/warehouse_bench.py`](../jobs/warehouse_bench.py), [`jobs/analysis_reference.py`](../jobs/analysis_reference.py), [`jobs/analysis_sparksql_reference.py`](../jobs/analysis_sparksql_reference.py) (serverless tasks), and [`jobs/graphframes_bench.py`](../jobs/graphframes_bench.py) (classic `r6i.xlarge` job clusters under `Job Compute` with `graphframes-py` and `graphframes-spark3_2.12` Maven coordinates; see each script's `--help`). The nodeweave runs cannot be reproduced from this repo: nodeweave is a proprietary Databricks library and its benchmark job is not published.
 
 **5. Export, summarize, chart and scan:**
 
 ```bash
 .venv/bin/python scripts/export_final_results.py        # Delta -> results/runs/*.jsonl (scrubbed, schema-checked)
+.venv/bin/python scripts/export_graphframes_results.py  # Volume/Delta -> results/runs/classic-analysis-graphframes.jsonl
 .venv/bin/python -m graphbench.summarize > results/SUMMARY.md
 .venv/bin/python make_charts.py --engines-only
 .venv/bin/python scripts/check_public.py               # run before every push
@@ -108,7 +112,9 @@ Run the SPARQL track on a serverless job via [`jobs/sparql_bench.py`](../jobs/sp
 | `app-analysis-{medium,large,xlarge}.jsonl` | NetworkX, analysis track, one file per app size |
 | `warehouse-scale.jsonl` | gsql2rsql and prograph, Small warehouse for 100k to 15M, Medium for 10M and 15M |
 | `sparql-smoke.jsonl` | Ontop 5.5.0, SPARQL 1.1 equivalent track, Small warehouse smoke run at 100k |
+| `sparql-scale.jsonl` | Ontop 5.5.0, SPARQL 1.1 equivalent track, Small warehouse scale run 100k to 15M |
 | `serverless-analysis-nodeweave.jsonl` | nodeweave, analysis track, serverless Spark, 100k to 15M |
+| `classic-analysis-graphframes.jsonl` | GraphFrames 0.12.3, analysis track, classic `r6i.xlarge` job clusters (`2w`, `4w`, `8w`), 100k to 15M |
 
 | Field | Meaning |
 |---|---|
@@ -123,7 +129,7 @@ Run the SPARQL track on a serverless job via [`jobs/sparql_bench.py`](../jobs/sp
 | `rows`, `result_hash`, `correct`, `correctness_flag`, `correctness_basis`, `correctness_detail`, `known_issue` | The answer and what it was checked against |
 | `engine_ms`, `e2e_ms`, `translate_ms` | Timings |
 | `peak_rss_mb`, `rss_mb` | Memory of the engine process (for nodeweave: the Spark driver's Python process) |
-| `compute` | Where the engine executed: `databricks_app`, `sql_warehouse` or `serverless_spark_job`, with generic size facts |
+| `compute` | Where the engine executed: `databricks_app`, `sql_warehouse`, `serverless_spark_job`, or `classic_spark_job`, with generic size facts |
 | `client` | Where `e2e_ms` was measured |
 | `metrics` | Engine extras: SQL size, warehouse timings, load times, algorithm summaries |
 
@@ -141,10 +147,10 @@ graphbench/                        harness: adapters/, analysis/, run.py, app_la
                                    reference.py, normalize.py, spark_gen.py, supply_chain.py, rl_build.py,
                                    warehouse.py, results.py, summarize.py
 app/main.py                        benchmark runner app deployed as a Databricks App
-jobs/                              serverless job scripts (including sparql_bench.py)
+jobs/                              serverless and classic job scripts (including sparql_bench.py, graphframes_bench.py)
 databricks.yml, resources/         bundle (targets sandbox, sandbox-large, sandbox-xl)
-scripts/                           export_final_results, export_sparql_results, build_sparql_expected,
-                                   check_public, grant_app, cleanup, and local tools
+scripts/                           export_final_results, export_sparql_results, export_graphframes_results,
+                                   build_sparql_expected, check_public, grant_app, cleanup, and local tools
 results/runs/                      final, scrubbed result rows
 results/SUMMARY.md                 every table, generated by graphbench.summarize
 results/previous_method/           archived rows from the first, laptop-built method
@@ -167,6 +173,7 @@ These resources remain in the sandbox workspace. All three apps are stopped.
 | Jobs `graph-bench-generate-delta`, `graph-bench-build-rl`, `graph-bench-app-runs` | bundle-managed |
 | Job `graph-bench-warehouse-scale` | created outside the bundle |
 | SQL warehouse `graph-bench-medium` | Medium, serverless, auto-stop 10 minutes, used for 10M and 15M |
+| Staged classic schema `chris_messer.graph_bench` (optional staged workspace) | `DEEP CLONE` copies of `spark_nodes_<size>`, `spark_edges_<size>`, `analysis_sparksql_reference`, `analysis_results_graphframes`, and volume `bench` (`datasets_spark/<size>/analysis_expected.json`, `results_graphframes/`). Job definitions and clusters were auto-terminating and cleaned up after export. |
 
 To remove everything:
 

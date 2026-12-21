@@ -46,13 +46,13 @@
     "rss_mb": {"type": ["number", "null"]},
     "compute": {
       "type": ["object", "null"],
-      "description": "Where the engine executed. location is laptop, databricks_app, sql_warehouse or serverless_spark_job; plus generic size facts (app_compute_size, memory_limit_mb, warehouse_size, serverless). No IDs or hostnames.",
-      "properties": {"location": {"enum": ["laptop", "databricks_app", "sql_warehouse", "serverless_spark_job"]}}
+      "description": "Where the engine executed. location is laptop, databricks_app, sql_warehouse, serverless_spark_job, or classic_spark_job; plus generic size facts (app_compute_size, memory_limit_mb, warehouse_size, num_workers, node_type_id, cluster_size, serverless). No IDs or hostnames.",
+      "properties": {"location": {"enum": ["laptop", "databricks_app", "sql_warehouse", "serverless_spark_job", "classic_spark_job"]}}
     },
     "client": {
       "type": ["object", "null"],
-      "description": "Where e2e_ms was measured: laptop, databricks_app, databricks_job (a serverless job task acting as the warehouse client), or serverless_spark_job (engine and timer in the same serverless Spark job).",
-      "properties": {"location": {"enum": ["laptop", "databricks_app", "databricks_job", "serverless_spark_job"]}}
+      "description": "Where e2e_ms was measured: laptop, databricks_app, databricks_job (a serverless job task acting as the warehouse client), serverless_spark_job, or classic_spark_job (engine and timer in the same Spark job).",
+      "properties": {"location": {"enum": ["laptop", "databricks_app", "databricks_job", "serverless_spark_job", "classic_spark_job"]}}
     },
     "track": {"enum": ["query", "analysis", "sparql"], "description": "query: the Cypher query spec (benchmarks/spec.yaml); analysis: graph algorithms (benchmarks/analysis_spec.yaml); sparql: SPARQL 1.1 equivalent track (benchmarks/spec.yaml)."},
     "query_language": {"enum": ["cypher", "sparql", null], "description": "Query language executed for this row (cypher for query track, sparql for sparql track)."},

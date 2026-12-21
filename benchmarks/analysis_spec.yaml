@@ -28,11 +28,15 @@ scope:
         with zero cluster startup, but bounded by container RAM (~7.0 GB peak RSS per 1M nodes
         including Louvain coarsening structures).
     distributed_spark:
-      engines: [nodeweave_serverless]
+      engines: [nodeweave_serverless, graphframes_classic]
       notes: >-
         nodeweave 0.5.0, a proprietary Databricks library of GraphFrames-style algorithms on Spark DataFrames,
         run on serverless Spark by a separate job that is not part of this repo. Its result rows follow
         results.schema.json and are published in results/runs/serverless-analysis-nodeweave.jsonl.
+        graphframes_classic runs open-source GraphFrames 0.12.3 (graphframes-py + graphframes-spark3_2.12)
+        on Databricks classic job clusters (Job Compute policy, memory-optimized r6i.xlarge nodes across
+        2, 4, and 8 workers) via jobs/graphframes_bench.py. GraphFrames has no Louvain implementation
+        (recorded as unsupported), and clustering_coefficient is derived from triangleCount() + degrees.
   correctness_crosscheck:
     spark_sql:
       notes: >-

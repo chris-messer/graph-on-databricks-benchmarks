@@ -10,6 +10,7 @@ import importlib
 REGISTRY = {
     "networkx_analysis_local": "graphbench.analysis.networkx_adapter:NetworkXAnalysisLocal",
     "networkx_analysis_databricks_app": "graphbench.analysis.networkx_adapter:NetworkXAnalysisDatabricksApp",
+    "graphframes_classic": "graphbench.analysis.graphframes_adapter:GraphFramesAnalysisClassic",
 }
 
 
