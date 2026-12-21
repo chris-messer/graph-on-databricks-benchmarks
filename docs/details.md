@@ -62,6 +62,7 @@ Defined in [`benchmarks/analysis_spec.yaml`](../benchmarks/analysis_spec.yaml): 
 - **Analysis in the app (NetworkX).** Six algorithms, twice each up to 2.5M nodes and once above. Per-algorithm time limits: 600 to 900 s below 5M nodes, 900 to 2,400 s from 5M.
 - **Warehouse engines (gsql2rsql, prograph).** Run from a serverless job, [`jobs/warehouse_bench.py`](../jobs/warehouse_bench.py). Serverless PRO warehouse, current channel, one cluster, result cache off. Small for every size, Medium for 10M and 15M. 4 runs per query up to 400k nodes, 3 up to 1.2M, 2 above; 600 s statement timeout. `engine_ms` is the warehouse's own `total_time_ms` from query history.
 - **nodeweave.** Run by a separate serverless Spark job whose code is not in this repo; only its result rows are published. One cold run per algorithm per size. Times include Spark planning and the table checkpoints the library writes during iterative algorithms. Its setup step only defines the input DataFrames (2 to 4 s), so the reading cost lands in the first algorithm.
+- **GraphFrames (`graphframes_classic`).** Run via [`jobs/graphframes_bench.py`](../jobs/graphframes_bench.py) (`graphframes-py` `0.12.3`, `graphframes-spark3_2.12`, DBR `16.4.x-scala2.12` / Spark `3.5.2`) on classic `r6i.xlarge` job clusters (`4` cores / `32 GB` per node) across `2`, `4`, and `8` workers under the `Job Compute` policy (`SINGLE_USER`). Setup loads and deduplicates the Delta vertex/edge tables, partitions by `2 * worker_cores`, and caches both directed and undirected-simple `GraphFrame` objects in `MEMORY_AND_DISK`. Runs one cold execution per algorithm per size with `--use-local-checkpoints`, `--pr-max-iter 30`, `--wcc-algorithm two_phase` (`broadcastThreshold=-1`, `checkpointInterval=2`), `--sp-algorithm graphx` (`as_reversed()`), exact `triangleCount()`, derived `clustering_coefficient` (`2*t/(k*(k-1))`), and `louvain` recorded as `unsupported`. Three datasets interrupted by Spot preemption on initial runs (`2w` `s400k`, `8w` `s4m` and `s10m`) were cleanly rerun with on-demand instances (`first_on_demand`) and replace the Spot-affected rows in [`results/runs/classic-analysis-graphframes.jsonl`](../results/runs/classic-analysis-graphframes.jsonl).
 - **Isolation and the stall guard (apps).** Each (engine, size) pair runs in its own child process. A stall guard kills a child that prints nothing for 600 s (queries) or the algorithm limit plus 120 s (analysis), and records `timeout`. A child that exhausts the container takes the app down, and the next start records `oom` for that pair. Climbing stops at the first `oom`; larger sizes are recorded as `not_run_oom`.
 
 ## Reported status
@@ -127,6 +128,13 @@ The full setup, reload and peak-memory table per engine, size and app is in [`re
 - A missing `weight` column is silently treated as 1.0 for Louvain and related algorithms; NULL weights become 1.0 on the fast path but stay NULL on the distributed path.
 - No Cypher or other declarative query language: retrieval queries would have to be hand-written as DataFrame code on a motif DSL.
 
+**GraphFrames 0.12.3** (`graphframes_classic`)
+- No Louvain modularity community detection (`labelPropagation` is not Louvain; `louvain` is recorded as `unsupported`).
+- No built-in local clustering coefficient API: [`graphframes_adapter.py`](../graphbench/analysis/graphframes_adapter.py) derives it from `triangleCount(algorithm="exact")` joined with undirected `degrees`, duplicating the triangle-count cost unless explicitly cached across algorithms.
+- `pageRank()` rejects specifying both `maxIter` and `tol` simultaneously (`maxIter=30` was used; `tol=1e-7` can trigger many checkpointed iterations), and outputs raw scores summing to `N` rather than `1.0`, requiring L1 normalization (`score / sum(scores)`) for comparison with NetworkX and `nodeweave`.
+- `shortestPaths()` computes distances *from every vertex toward landmarks*, so directed out-distances from the 5 fixed sources require `g.as_reversed()` with `is_directed=True`.
+- Classic Spark RDD checkpointing (`sc.setCheckpointDir("dbfs:/Volumes/...")`) fails on Unity Catalog `SINGLE_USER` clusters with `UnsupportedOperationException`, requiring `--use-local-checkpoints` (executor memory/disk) or a non-UC external checkpoint directory; with local checkpoints, Spot instance termination drops cached checkpoint RDD blocks (`CHECKPOINT_RDD_BLOCK_ID_NOT_FOUND`), so long runs should use on-demand nodes or external checkpoint storage.
+
 ## Limitations and lessons
 
 - **The stall guard mislabelled memory exhaustion as timeouts.** A process thrashing at the memory limit stops printing, so the stall guard killed it and recorded `timeout`, and because the ladder stopped climbing only on `oom`, it kept trying larger sizes. The reported status relabels these rows; a better harness would classify a stall at 95% or more of the limit as out of memory and stop climbing.
@@ -138,6 +146,8 @@ The full setup, reload and peak-memory table per engine, size and app is in [`re
 - **LARGE apps have 12 GB, not 16 GB.** Measured from the cgroup inside the container.
 - **nodeweave changes execution path with size.** PageRank, WCC and Louvain run on the driver up to 2M nodes (8.3M edges) and as distributed Spark from 3M (12.4M edges), so their time jumps there (PageRank: 25 s at 2M, 215 s at 3M). Louvain jumps again from 162 s at 5M to 669 s at 7M.
 
+- **GraphFrames classic runs scale cleanly with worker count above 1M nodes, and Spot preemption interacts badly with local checkpoints.** Moving from `2w` (`8` cores) to `8w` (`32` cores) cut `15M` runtimes `2.4x–4.7x` (`clustering_coefficient` dropped from `475.8 s` to `101.0 s`) and eliminated the `2w` `1,200 s` `bfs_shortest_paths` timeout at `10M` and `15M`. Because UC Volumes cannot host RDD checkpoints on `SINGLE_USER` clusters, Spot evictions (`2w` `s400k`, `8w` `s4m`/`s10m`) initially caused checkpoint-block loss or slow task recovery; rerunning those three datasets on on-demand nodes resolved every Spot anomaly.
+
 ## Which option when
 
 | Situation | Choose | Why |
@@ -146,7 +156,8 @@ The full setup, reload and peak-memory table per engine, size and app is in [`re
 | Data too big for app memory, or that must stay in Delta, with a fixed and tested set of queries | **gsql2rsql on a SQL warehouse** | Faster translated path queries, no ceiling up to 15M nodes. Bound every variable-length pattern and test each query against a reference. Alpha, single author. |
 | Same, but correctness matters more than path latency, or queries change often | **prograph on a SQL warehouse** | Correct everywhere it could be checked, but path queries take 20 s to 2 minutes. Type variable-length patterns, map every property, use a larger warehouse for big graphs. Beta, one maintainer. |
 | Components, BFS and PageRank on a graph up to about 5M nodes | **NetworkX in an XLARGE app** | Fastest components and BFS at every size it holds, and PageRank from 3M. Louvain is slow (27 minutes at 5M). |
-| Graph algorithms beyond 5M nodes, or Louvain, triangle count and clustering coefficient from about 400k nodes | **nodeweave on serverless Spark** | All six algorithms at 15M nodes, 47 s to 12.5 minutes each, with no memory ceiling hit. Proprietary; see its known issues. |
+| Open-source distributed Spark graph algorithms (`> 5M` nodes) on classic compute (`Louvain` not required) | **GraphFrames on classic Spark** | Apache-2.0, runs to `15M` (`62M` edges) on `4`–`8` `r6i.xlarge` workers (`1.7–5.5` min per algorithm at `15M`), faster than `nodeweave` on `15M` WCC and clustering coefficient at `8w`, no proprietary dependency; use on-demand workers or external S3/HDFS checkpoints if running `--use-local-checkpoints`. |
+| Graph algorithms beyond 5M nodes when Louvain or fast serverless triangle count is needed | **nodeweave on serverless Spark** | All six algorithms at 15M nodes, 47 s to 12.5 minutes each, with no memory ceiling hit and serverless execution. Proprietary; see its known issues. |
 
 ## Laptop baseline
 

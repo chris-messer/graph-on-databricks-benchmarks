@@ -21,9 +21,10 @@ DATASET_ORDER = ["poc", "s100k", "s400k", "s1m", "s1500k", "s2m", "s3m", "s4m", 
                  "s25m", "s30m"]
 SIZE_ORDER = ["MEDIUM", "LARGE", "XLARGE"]
 WAREHOUSE_ORDER = ["Small", "Medium", "Large"]
+CLUSTER_ORDER = ["2w", "4w", "8w"]
 ENGINE_ORDER = ["relate_databricks_app", "networkx_databricks_app", "gsql2rsql_warehouse", "prograph_warehouse",
                 "ontop_warehouse", "networkx_analysis_databricks_app", "nodeweave_serverless",
-                "relate_local", "networkx_local"]
+                "graphframes_classic", "relate_local", "networkx_local"]
 APP_ENGINES = ("relate_databricks_app", "networkx_databricks_app", "networkx_analysis_databricks_app")
 FAILURES = ("oom", "timeout", "error", "translate_error", "unsupported")
 NOT_RUN = ("not_run_oom", "skipped")
@@ -54,13 +55,18 @@ def label(row: dict) -> str:
         return f"{e} (from {cl.get('location', '?')})"
     if comp.get("location") == "databricks_app":
         return f"{e} ({comp.get('app_compute_size')})"
+    if comp.get("location") == "classic_spark_job":
+        return f"{e} ({comp.get('cluster_size')})"
     return e
 
 
 def label_key(lb: str):
     base = lb.split()[0]
     tail = lb.split()[-1].strip("()")
-    size = SIZE_ORDER.index(tail) if tail in SIZE_ORDER else WAREHOUSE_ORDER.index(tail) if tail in WAREHOUSE_ORDER else -1
+    size = (SIZE_ORDER.index(tail) if tail in SIZE_ORDER
+            else WAREHOUSE_ORDER.index(tail) if tail in WAREHOUSE_ORDER
+            else CLUSTER_ORDER.index(tail) if tail in CLUSTER_ORDER
+            else -1)
     return (ENGINE_ORDER.index(base) if base in ENGINE_ORDER else 99, "laptop" in lb, size, lb)
 
 
@@ -289,7 +295,72 @@ def ceilings(summary: dict) -> list[dict]:
 
 SHORT_ENGINE = {"relate_databricks_app": "Relate", "networkx_databricks_app": "NetworkX",
                 "networkx_analysis_databricks_app": "NetworkX", "gsql2rsql_warehouse": "gsql2rsql",
-                "prograph_warehouse": "prograph", "nodeweave_serverless": "nodeweave"}
+                "prograph_warehouse": "prograph", "nodeweave_serverless": "nodeweave",
+                "graphframes_classic": "GraphFrames"}
+
+
+def spark_ceilings(summary: dict) -> list[dict]:
+    """Per classic Spark cluster size: largest size where setup and all supported algorithms are ok,
+    first hard failure (oom, timeout, error), and first size not run."""
+    hard_failures = ("oom", "timeout", "error")
+    out = []
+    for sz in CLUSTER_ORDER:
+        lb = f"graphframes_classic ({sz})"
+        tried = [d for d in DATASET_ORDER if (lb, d, "_setup") in summary
+                 and summary[(lb, d, "_setup")]["status"] not in NOT_RUN]
+        if not tried:
+            continue
+        not_run = [d for d in DATASET_ORDER if (lb, d, "_setup") in summary
+                   and summary[(lb, d, "_setup")]["status"] in NOT_RUN]
+        comp = summary[(lb, tried[0], "_setup")]["compute"] or {}
+        fully_ok, failed = [], []
+        for d in tried:
+            recs = _cell_statuses(summary, lb, d)
+            non_unsup = [r for r in recs if r["status"] != "unsupported"]
+            if non_unsup and all(r["status"] == "ok" for r in non_unsup):
+                fully_ok.append(d)
+            elif any(r["status"] in hard_failures for r in recs):
+                failed.append(d)
+        first_fail = failed[0] if failed else None
+        how = None
+        if first_fail:
+            recs = [r for r in _cell_statuses(summary, lb, first_fail) if r["status"] in hard_failures]
+            setup = summary[(lb, first_fail, "_setup")]
+            r = setup if setup["status"] in hard_failures else recs[0]
+            where = "setup" if r is setup else ", ".join(sorted({x["query_id"] for x in recs}))
+            how = (where, status_text(r))
+        out.append({
+            "size": sz,
+            "engine": "graphframes_classic",
+            "node_type_id": comp.get("node_type_id", "r6i.xlarge"),
+            "num_workers": comp.get("num_workers"),
+            "worker_cores": comp.get("worker_cores"),
+            "worker_memory_mb": comp.get("worker_memory_mb"),
+            "largest_fully_ok": fully_ok[-1] if fully_ok else None,
+            "first_failure": first_fail,
+            "failure": how,
+            "first_not_run": not_run[0] if not_run else None,
+            "largest_tried": tried[-1],
+        })
+    return out
+
+
+def spark_ceiling_table(summary: dict) -> str:
+    cs = spark_ceilings(summary)
+    if not cs:
+        return ""
+    head = ("| Engine, track | Cluster size | Largest fully ok (5 supported algos) | First failure (how) | Not run from |\n"
+            "|---|---|---|---|---|\n")
+    lines = []
+    for c in cs:
+        mem_gb = f"{c['worker_memory_mb'] / 1024:.0f} GB" if c.get("worker_memory_mb") else "?"
+        spec_desc = f"{c['size']} ({c['num_workers']} x {c['node_type_id']}, {c['worker_cores']} vCPU / {mem_gb} workers)"
+        fail = (f"{ds_name(summary, c['first_failure'])}, {c['failure'][0]}: {c['failure'][1]}"
+                if c["first_failure"] else f"none up to {ds_name(summary, c['largest_tried'])}")
+        nr = c["first_not_run"]
+        lines.append(f"| GraphFrames, analysis | {spec_desc} | {ds_name(summary, c['largest_fully_ok'])} | "
+                     f"{fail} | {ds_name(summary, nr) if nr else '–'} |")
+    return head + "\n".join(lines)
 
 
 def ceiling_table(summary: dict) -> str:
@@ -385,33 +456,52 @@ def app_labels_for(summary: dict, dataset: str, track: str = "query") -> list[st
     engines = ("networkx_analysis_databricks_app",) if track == "analysis" else \
         ("relate_databricks_app", "networkx_databricks_app")
     labels = [f"{e} ({s})" for e in engines for s in SIZE_ORDER if (f"{e} ({s})", dataset, "_setup") in summary]
-    if track == "analysis" and ("nodeweave_serverless", dataset, "_setup") in summary:
-        labels.append("nodeweave_serverless")
+    if track == "analysis":
+        if ("nodeweave_serverless", dataset, "_setup") in summary:
+            labels.append("nodeweave_serverless")
+        for sz in CLUSTER_ORDER:
+            if (f"graphframes_classic ({sz})", dataset, "_setup") in summary:
+                labels.append(f"graphframes_classic ({sz})")
     if track == "query":
         labels += [lb for lb in translator_labels(summary) if (lb, dataset, "_setup") in summary]
     return labels
 
 
-def analysis_agreement(summary: dict, engine: str = "nodeweave_serverless") -> dict:
-    """{(dataset, algorithm): (agrees, detail)}: an analysis engine's summary compared with NetworkX's from the apps
-    (largest app size with an ok row), using the analysis spec's correctness rules with NetworkX as the reference."""
+def _pick_analysis_rec(summary: dict, engine: str, dataset: str, algo: str) -> dict | None:
+    if engine == "graphframes_classic":
+        for sz in reversed(CLUSTER_ORDER):
+            r = summary.get((f"graphframes_classic ({sz})", dataset, algo))
+            if r and r["status"] == "ok" and r.get("summary"):
+                return r
+        return None
+    return summary.get((engine, dataset, algo))
+
+
+def analysis_agreement(summary: dict, engine: str = "nodeweave_serverless",
+                       ref_engine: str = "networkx") -> dict:
+    """{(dataset, algorithm): (agrees, detail)}: an analysis engine's summary compared against NetworkX from
+    the apps (largest app size with an ok row) or against nodeweave_serverless, using analysis_spec rules."""
     from .analysis import spec as analysis_spec
     from .analysis import verify
 
     out = {}
     for d in DATASET_ORDER:
         for a in analysis_spec.algorithm_ids():
-            rec = summary.get((engine, d, a))
-            refs = [summary.get((f"networkx_analysis_databricks_app ({s})", d, a)) for s in reversed(SIZE_ORDER)]
-            ref = next((r for r in refs if r and r["status"] == "ok" and r.get("summary")), None)
+            rec = _pick_analysis_rec(summary, engine, d, a)
+            if ref_engine == "networkx":
+                refs = [summary.get((f"networkx_analysis_databricks_app ({s})", d, a)) for s in reversed(SIZE_ORDER)]
+                ref = next((r for r in refs if r and r["status"] == "ok" and r.get("summary")), None)
+            else:
+                ref = _pick_analysis_rec(summary, ref_engine, d, a)
             if rec and rec["status"] == "ok" and rec.get("summary") and ref:
                 ok, _, detail = verify.compare_summary(a, rec["summary"], {"summary": ref["summary"]})
                 out[(d, a)] = (ok, detail)
     return out
 
 
-def agreement_table(summary: dict, engine: str = "nodeweave_serverless") -> str:
-    agr = analysis_agreement(summary, engine)
+def agreement_table(summary: dict, engine: str = "nodeweave_serverless",
+                    ref_engine: str = "networkx") -> str:
+    agr = analysis_agreement(summary, engine, ref_engine=ref_engine)
     from .analysis import spec as analysis_spec
 
     ids = analysis_spec.algorithm_ids()
@@ -429,7 +519,7 @@ def agreement_table(summary: dict, engine: str = "nodeweave_serverless") -> str:
             if a == "louvain":
                 note = f" (Q {det['got_modularity']:.3f} vs {det['expected_modularity']:.3f})"
             elif a == "pagerank":
-                note = f" (top-20 overlap {det['top_k_overlap']:.2f}, rank corr. {det['shared_top_k_spearman']:.2f})"
+                note = f" (top-20 overlap {det['top_k_overlap']:.2f}, rank corr. {det['shared_top_k_spearman']:.3f})"
             cells.append(("agree" if ok else "**differ**") + note)
         lines.append(f"| `{a}` | " + " | ".join(cells) + " |")
     return head + "\n".join(lines)
@@ -451,10 +541,14 @@ def main(argv=None):
         rows.extend(load_all(f))
     summary = summarize(rows)
     print("# Benchmark summary\n\nGenerated by `python -m graphbench.summarize` from results/runs/*.jsonl. Warm median "
-          "end-to-end time, ms unless marked s; reported status (see docs/details.md). nodeweave: one cold run per "
-          "algorithm.\n")
+          "end-to-end time, ms unless marked s; reported status (see docs/details.md). nodeweave and GraphFrames: "
+          "one cold run per algorithm.\n")
     print("## Ceiling by app size (reported status)\n")
     print(ceiling_table(summary))
+    gf_ceiling = spark_ceiling_table(summary)
+    if gf_ceiling:
+        print("\n## Ceiling by classic Spark cluster size (GraphFrames)\n")
+        print(gf_ceiling)
     print("\n## Query track\n")
     for d in DATASET_ORDER:
         labels = app_labels_for(summary, d)
@@ -477,6 +571,13 @@ def main(argv=None):
     print("Each nodeweave summary compared with NetworkX's from the apps (largest app size with an ok row), using "
           "the correctness rules of benchmarks/analysis_spec.yaml with NetworkX as the reference.\n")
     print(agreement_table(summary))
+    if any(k[0].startswith("graphframes_classic ") for k in summary):
+        print("\n### graphframes_classic vs NetworkX: do they agree?\n")
+        print("Largest GraphFrames cluster size with an ok row at each dataset compared with NetworkX's from the apps.\n")
+        print(agreement_table(summary, "graphframes_classic", ref_engine="networkx"))
+        print("\n### graphframes_classic vs nodeweave: do the two Spark engines agree?\n")
+        print("Largest GraphFrames cluster size with an ok row at each dataset compared with nodeweave on serverless Spark.\n")
+        print(agreement_table(summary, "graphframes_classic", ref_engine="nodeweave_serverless"))
     if any(r.get("track") == "sparql" for r in summary.values()):
         print("\n## SPARQL track\n")
         print("| Query | Language expressibility | Question |\n|---|---|---|")

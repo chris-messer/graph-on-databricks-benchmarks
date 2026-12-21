@@ -266,15 +266,18 @@ BASE_COLORS = {
     "relate_databricks_app": "#1f5fa8", "networkx_databricks_app": "#d9822b",
     "networkx_analysis_databricks_app": "#b5651d",
     "gsql2rsql_warehouse": "#2a9d6f", "prograph_warehouse": "#8a4fbf", "nodeweave_serverless": "#1b7f9e",
+    "graphframes_classic": "#c23b22",
 }
 BASE_SHORT = {
     "relate_databricks_app": "Relate in app", "networkx_databricks_app": "NetworkX in app",
     "networkx_analysis_databricks_app": "NetworkX analysis in app",
     "gsql2rsql_warehouse": "gsql2rsql on warehouse", "prograph_warehouse": "prograph on warehouse",
     "nodeweave_serverless": "nodeweave on serverless Spark",
+    "graphframes_classic": "GraphFrames on classic Spark",
 }
 SIZE_STYLE = {"MEDIUM": ("-", "o", 1.0), "LARGE": ("--", "s", 0.75), "XLARGE": (":", "D", 0.55),
-              "Small": ("-", "o", 1.0), "Medium": ("none", "*", 1.0)}
+              "Small": ("-", "o", 1.0), "Medium": ("none", "*", 1.0),
+              "2w": (":", "^", 0.60), "4w": ("--", "v", 0.80), "8w": ("-", "P", 1.0)}
 SOURCE = "Source: results/runs/*.jsonl (exported from Delta by scripts/export_final_results.py)."
 
 
@@ -569,18 +572,27 @@ def chart_analysis_by_size(summary):
         if pts:
             ax.plot(*zip(*pts), color=BASE_COLORS["nodeweave_serverless"], marker="o", markersize=4.5,
                     linewidth=2, label="nodeweave on serverless Spark")
+        for sz in sm.CLUSTER_ORDER:
+            lb = f"graphframes_classic ({sz})"
+            pts = _series(summary, lb, a, _warm)
+            if pts:
+                ls, mk, _ = SIZE_STYLE[sz]
+                ax.plot(*zip(*pts), color=color(lb), linestyle=ls, marker=mk, markersize=4.5, linewidth=1.6,
+                        label=f"GraphFrames classic ({sz})")
         ax.set_xscale("log")
         ax.set_yscale("log")
         ax.set_title(a, fontsize=10.5)
         ax.set_ylabel("ms (log)")
     for ax in axes[1]:
         ax.set_xlabel("Graph size (nodes, log)")
-    axes[0][0].legend(fontsize=8, loc="upper left")
+    axes[0][0].legend(fontsize=7.5, loc="upper left")
     fig.suptitle("Analysis track: time per algorithm by graph size (lower is better). NetworkX lines end where "
                  "the app runs out of memory.", fontsize=12.5, y=1.0)
     fig.tight_layout(rect=(0, 0.04, 1, 0.98))
-    caption(fig, f"{SOURCE} NetworkX: warm median in the app. nodeweave: one cold run per algorithm in a serverless "
-                 "Spark job, including Spark planning and checkpoint writes.")
+    caption(fig, "Source: results/runs/*.jsonl (exported by scripts/export_final_results.py and "
+                 "scripts/export_graphframes_results.py). NetworkX: warm median in the app. "
+                 "nodeweave: cold run on serverless Spark. GraphFrames: cold run on classic r6i.xlarge job clusters "
+                 "(2/4/8 workers; Louvain unsupported).")
     save(fig, "analysis-by-size.png", IMAGES)
 
 
